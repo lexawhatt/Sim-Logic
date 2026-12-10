@@ -185,6 +185,11 @@ pub enum InputEvent {
     /// limits apply atomically. Later events in the same batch are still read.
     /// This is not a persistent focus-state flag or an input-routing layer.
     FocusLost,
+    /// Cancels held keyboard/mouse controls when native interaction policy changes.
+    /// Ordered releases carry InteractionChanged, not FocusLost. Pointer, motion,
+    /// wheel and text are cleared as at a focus boundary. This does not change
+    /// observed native focus; later physical events may still be delivered.
+    InteractionChanged,
 }
 
 impl InputEvent {
@@ -939,7 +944,9 @@ impl<A: Action> InputState<A> {
         self.frame_edges.clear();
         self.frame_scrolls.clear();
         self.relative_motion = relative_motion;
-        self.focus_lost = focus_lost;
+        self.focus_lost = events
+            .iter()
+            .any(|event| matches!(event, InputEvent::FocusLost));
         let mut delivery = EdgeDelivery {
             paused,
             application,
@@ -968,7 +975,9 @@ impl<A: Action> InputState<A> {
                         });
                     }
                 }
-                InputEvent::PointerLeft | InputEvent::FocusLost => {
+                InputEvent::PointerLeft
+                | InputEvent::FocusLost
+                | InputEvent::InteractionChanged => {
                     let reason = cancellation_reason(*event);
                     self.pointer = None;
                     for control in cancelled_controls(reason) {
@@ -1017,7 +1026,9 @@ impl<A: Action> InputState<A> {
                 | InputEvent::PointerMoved { .. }
                 | InputEvent::RelativePointerMotion { .. }
                 | InputEvent::MouseWheel { .. } => {}
-                InputEvent::PointerLeft | InputEvent::FocusLost => {
+                InputEvent::PointerLeft
+                | InputEvent::FocusLost
+                | InputEvent::InteractionChanged => {
                     for control in cancelled_controls(cancellation_reason(*event)) {
                         // Synthetic no-op releases are not physical repeats
                         // or unmapped events; only actual held buttons count.
@@ -1199,6 +1210,8 @@ fn cancellation_reason(event: InputEvent) -> InputCancellationReason {
     // control enumeration identical between preflight and committed collection.
     if matches!(event, InputEvent::FocusLost) {
         InputCancellationReason::FocusLost
+    } else if matches!(event, InputEvent::InteractionChanged) {
+        InputCancellationReason::InteractionChanged
     } else {
         InputCancellationReason::PointerLeft
     }

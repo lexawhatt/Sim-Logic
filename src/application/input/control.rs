@@ -31,6 +31,9 @@ pub enum InputCancellationReason {
     /// The host reported focus loss. Held keyboard and mouse controls are
     /// cancelled, and the continuous pointer is cleared.
     FocusLost,
+    /// The host changed whole-window interaction. This cancels all controls but
+    /// does not assert that an OS focus-loss event occurred.
+    InteractionChanged,
 }
 
 pub(super) fn cancelled_controls(
@@ -38,7 +41,9 @@ pub(super) fn cancelled_controls(
 ) -> impl Iterator<Item = InputControl> {
     let keys: &[PhysicalKeyCode] = match reason {
         InputCancellationReason::PointerLeft => &[],
-        InputCancellationReason::FocusLost => &ALL_PHYSICAL_KEYS,
+        InputCancellationReason::FocusLost | InputCancellationReason::InteractionChanged => {
+            &ALL_PHYSICAL_KEYS
+        }
     };
     keys.iter()
         .copied()

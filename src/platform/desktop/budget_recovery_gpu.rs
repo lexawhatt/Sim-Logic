@@ -129,7 +129,9 @@ fn run(opt_in: bool) -> LogicResult<DesktopHost<u8>> {
         frame_budget(limits.frame_limits()),
         limits.three_d(),
     );
-    let event_loop = EventLoop::builder().with_any_thread(true).build()?;
+    let event_loop = EventLoop::<super::super::external_commands::Wake>::with_user_event()
+        .with_any_thread(true)
+        .build()?;
     event_loop.run_app(&mut host)?;
     println!(
         "budget acceptance opt_in={opt_in} drawn={} rejected={} logic={} adapter={:?}",

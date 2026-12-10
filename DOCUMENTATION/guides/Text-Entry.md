@@ -6,6 +6,9 @@ and read the `FrameText` System parameter in FrameUpdate. Desktop applies the
 request after the logical frame. A newly opened editor starts native collection
 on the next frame; opening it does not reinterpret earlier physical keys.
 
+For Display/Menu overlays, see [overlay cancellation and routing](Desktop-Overlay.md#cancellation-and-routing).
+`InteractionChanged` cancels editor input without reporting a native focus loss.
+
 `TextEvent` carries committed UTF-8, paste, IME preedit with optional byte
 selection endpoints, logical editing commands and cancellation. The application
 owns its document, grapheme segmentation, undo, supported-glyph policy and length
@@ -65,6 +68,9 @@ the physical event cap as well. Invalid or duplicate markers reject the frame.
 Desktop produces this ordering automatically.
 
 ## Background file IO
+
+For a runnable receiver and its frame-delivery limits, see
+[commands from another thread](Entities-and-Resources.md#receive-commands-from-another-thread).
 
 Keep paths, document bytes and save policy in the application. A bounded worker
 can use `std::sync::mpsc::sync_channel` for requests and completions:

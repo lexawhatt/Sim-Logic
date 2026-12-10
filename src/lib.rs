@@ -160,10 +160,12 @@ pub mod prelude {
     pub use crate::commands::{CommandEnqueueError, LogicCommands as Commands};
     #[cfg(feature = "desktop")]
     pub use crate::desktop::{
-        DesktopConfig, DesktopExitReason, DesktopGpuTimingSample, DesktopGpuTimings,
-        DesktopImageError, DesktopPointerError, DesktopRunError, DesktopRunReport,
-        DesktopScreenError, DesktopScreenMode, DesktopScreenUpdates, DesktopThreeDError,
-        DesktopThreeDUpdates,
+        DesktopCommandSendError, DesktopCommandSender, DesktopConfig, DesktopExitReason,
+        DesktopGpuTimingSample, DesktopGpuTimings, DesktopImageError, DesktopOverlayConfig,
+        DesktopOverlayConfigError, DesktopPointerError, DesktopRunError, DesktopRunReport,
+        DesktopScreenError, DesktopScreenMode, DesktopScreenUpdates, DesktopSurfaceAlpha,
+        DesktopThreeDError, DesktopThreeDUpdates, RenderTargetBudget, RendererSurfaceAlpha,
+        RendererSurfaceAlphaMode,
     };
     pub use crate::events::{EventReader, EventSendError, EventWriter, WorldEvent};
     pub use crate::headless::{
@@ -223,8 +225,9 @@ pub mod prelude {
         WorldBackground,
     };
     pub use crate::window::{
-        CursorShape, FullscreenMonitor, WindowControls, WindowMode, WindowModeFailure,
-        WindowModeStatus,
+        CursorShape, FullscreenMonitor, OverlayCapabilities, OverlayCapability, OverlayFailure,
+        OverlayInteraction, OverlayRequestStatus, OverlayWindowState, WindowControls, WindowMode,
+        WindowModeFailure, WindowModeStatus,
     };
     pub use crate::world::{WorldBuildError, WorldBuilder};
     #[cfg(feature = "easter-eggs")]

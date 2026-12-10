@@ -1,5 +1,12 @@
 //! Optional window commands, independent of windowing and rendering crates.
 
+#[path = "window/overlay.rs"]
+mod overlay;
+pub use overlay::{
+    OverlayCapabilities, OverlayCapability, OverlayFailure, OverlayInteraction,
+    OverlayRequestStatus, OverlayWindowState,
+};
+
 /// How a borderless-fullscreen request selects a monitor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FullscreenMonitor {
@@ -59,6 +66,8 @@ pub enum CursorShape {
 /// Why a mode could not be submitted. Rejection keeps the old mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowModeFailure {
+    /// Overlay placement is owned by its configured platform policy, not fullscreen requests.
+    OverlayManaged,
     /// An explicitly selected current/primary monitor was not available.
     MonitorUnavailable,
     /// This adapter does not implement window mode requests.
@@ -88,6 +97,8 @@ pub enum WindowModeStatus {
 /// Native cursor themes may substitute the default for an unavailable shape.
 #[derive(Debug, Default)]
 pub struct WindowControls {
+    overlay_pending: Option<OverlayInteraction>,
+    overlay: OverlayWindowState,
     text_input: bool,
     paste: Vec<crate::input::TextEvent>,
     mode: Option<WindowMode>,
@@ -97,6 +108,44 @@ pub struct WindowControls {
 }
 
 impl WindowControls {
+    /// Requests whole-window interaction after this logical frame. Last request wins.
+    /// Closing the menu disables text entry and drops pending paste immediately.
+    /// This does not register a shortcut or request native keyboard focus.
+    pub fn request_overlay_interaction(&mut self, interaction: OverlayInteraction) {
+        self.overlay.requested = Some(interaction);
+        self.overlay_pending = Some(interaction);
+        if interaction == OverlayInteraction::Display {
+            self.set_text_input(false);
+        }
+    }
+
+    /// Returns the latest unconsumed interaction request; headless retains it.
+    pub const fn pending_overlay_interaction(&self) -> Option<OverlayInteraction> {
+        self.overlay_pending
+    }
+
+    /// Returns intent and native evidence independently; Submitted is not compositor confirmation.
+    pub const fn overlay_state(&self) -> OverlayWindowState {
+        self.overlay
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn acknowledge_overlay(&mut self, status: OverlayRequestStatus) {
+        self.overlay_pending = None;
+        self.overlay.status = status;
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn observe_overlay(&mut self, capabilities: OverlayCapabilities, focused: bool) {
+        self.overlay.capabilities = capabilities;
+        self.overlay.focused = Some(focused);
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn observe_focus(&mut self, focused: bool) {
+        self.overlay.focused = Some(focused);
+    }
+
     /// Queues caller-authorized clipboard UTF-8 for the next desktop frame.
     /// Does not read the OS clipboard. Per-event and per-frame text limits apply;
     /// rejection preserves the queue. Closing text entry discards pending paste.

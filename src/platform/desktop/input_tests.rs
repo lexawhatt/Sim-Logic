@@ -85,6 +85,46 @@ fn advance(host: &mut DesktopHost<TestAction>) -> Result<Observed, Box<dyn Error
 }
 
 #[test]
+fn interaction_change_quarantines_held_controls_until_release() -> Result<(), Box<dyn Error>> {
+    let mut host = host(16)?;
+    host.collect_physical_key(PhysicalKeyCode::Space, ButtonState::Pressed);
+    host.collect_mouse_button(PlatformMouseButton::Left, ElementState::Pressed);
+    assert!(advance(&mut host)?.held);
+    host.collect_interaction_change();
+    let observed = advance(&mut host)?;
+    assert!(!observed.held);
+    assert_eq!(observed.edges.len(), 2);
+    assert!(observed.edges.iter().all(
+        |edge| edge.cancellation_reason() == Some(InputCancellationReason::InteractionChanged)
+    ));
+    // Even a new native press cannot become a click in the new interaction mode
+    // while the previous physical hold has not ended.
+    host.collect_physical_key(PhysicalKeyCode::Space, ButtonState::Pressed);
+    host.collect_mouse_button(PlatformMouseButton::Left, ElementState::Pressed);
+    assert!(advance(&mut host)?.edges.is_empty());
+    host.collect_physical_key(PhysicalKeyCode::Space, ButtonState::Released);
+    host.collect_mouse_button(PlatformMouseButton::Left, ElementState::Released);
+    assert!(advance(&mut host)?.edges.is_empty());
+    host.collect_physical_key(PhysicalKeyCode::Space, ButtonState::Pressed);
+    host.collect_mouse_button(PlatformMouseButton::Left, ElementState::Pressed);
+    assert_eq!(advance(&mut host)?.edges.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn display_does_not_deliver_pointer_or_keyboard_events() -> Result<(), Box<dyn Error>> {
+    let mut host = host(16)?;
+    host.overlay_interaction = Some(OverlayInteraction::Display);
+    host.collect_cursor(PhysicalPosition::new(25.0, 35.0))?;
+    host.collect_physical_key(PhysicalKeyCode::Space, ButtonState::Pressed);
+    host.collect_mouse_button(PlatformMouseButton::Left, ElementState::Pressed);
+    host.collect_mouse_wheel(MouseScrollDelta::LineDelta(0.0, 1.0))?;
+    assert!(host.pending_events.is_empty());
+    assert!(!advance(&mut host)?.held);
+    Ok(())
+}
+
+#[test]
 fn focus_boundary_expansion_and_cancellation_order_belong_to_shared_core()
 -> Result<(), Box<dyn Error>> {
     let mut host = host(ALL_PHYSICAL_KEYS.len() + 5)?;

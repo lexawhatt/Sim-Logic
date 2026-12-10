@@ -18,13 +18,16 @@ a physics engine or a second renderer.
 - A retained 3D bridge for host-built meshes, materials, lighting and textures.
 - Optional audio output, explicit resource limits and presentation diagnostics.
 
-Sim;Logic **0.2.0** uses **Sim;Engine 0.5.0**, pinned exactly.
+This checkout is **Sim;Logic 0.3.0-dev.1**, using registry **Sim;Engine 0.6.0**,
+pinned exactly. The development update adds an opt-in
+[KWin/Wayland overlay](DOCUMENTATION/guides/Desktop-Overlay.md).
 The API is pre-1.0; minor releases may change it. See the
-[migration notes](CHANGELOG.md#migration-from-01).
+[migration notes](CHANGELOG.md#migration-from-02).
 
 ## Install
 
-Rust **1.95 or newer** is required. Add Sim;Logic to your Cargo manifest:
+Rust **1.95 or newer** is required. The published release is still **0.2.0**
+(Engine 0.5.0); install it with:
 
 ```toml
 [dependencies]
@@ -37,6 +40,10 @@ windowless application or test:
 ```toml
 sim-logic = { version = "0.2.0", default-features = false }
 ```
+
+To use the unreleased overlay API, depend on this checkout with
+`sim-logic = { path = "/path/to/Sim-Logic", features = ["text"] }`.
+Direct Engine dependencies must use registry `sim-engine = "=0.6.0"` too.
 
 | Optional feature | Adds |
 | --- | --- |

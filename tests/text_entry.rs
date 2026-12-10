@@ -97,6 +97,29 @@ fn focus_loss_discards_commits_and_limits_are_exact() -> LogicResult {
     assert!(!format!("{:?}", TextEvent::Commit("private note".into())).contains("private note"));
     Ok(())
 }
+
+#[test]
+fn interaction_change_discards_preedit_commit_and_paste() -> LogicResult {
+    let mut runner = runner()?;
+    let text = [
+        TextEvent::Commit("stale".into()),
+        TextEvent::Paste("stale".into()),
+    ];
+    let events = [
+        InputEvent::Text { index: 0 },
+        InputEvent::InteractionChanged,
+        InputEvent::Text { index: 1 },
+    ];
+    let outcome = runner.advance_frame(
+        FrameRequest::new(Duration::ZERO, &events, LogicalViewport::new(320.0, 240.0)?)
+            .with_text(&text),
+    );
+    assert!(matches!(outcome, FrameOutcome::Advanced(ref report) if report.failure().is_none()));
+    let seen = runner.resource::<Seen>().unwrap();
+    assert_eq!(seen.text, [TextEvent::Cancel]);
+    assert_eq!(seen.order, ["physical", "text"]);
+    Ok(())
+}
 #[test]
 fn modal_changes_cancel_and_quarantine_until_release() {
     let mut router = ModalKeyboard::new(0);

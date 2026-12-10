@@ -194,6 +194,7 @@ impl<K: Copy + Eq, V> ResourceCache<K, V> {
 }
 
 pub(super) struct DesktopImages {
+    pub(super) surface_alpha: bool,
     pub(super) geometry: super::geometry::DesktopGeometry,
     pub(super) screen_mode: super::geometry::DesktopScreenMode,
     pub(super) text_batching: bool,
@@ -236,6 +237,7 @@ pub(super) fn needs_managed_presentation(
 impl DesktopImages {
     pub(super) fn new() -> Self {
         Self {
+            surface_alpha: false,
             geometry: super::geometry::DesktopGeometry::default(),
             screen_mode: super::geometry::DesktopScreenMode::default(),
             text_batching: true,
@@ -268,7 +270,7 @@ impl DesktopImages {
             registry,
             &mut self.referenced,
             budget,
-            Some(target_bytes),
+            (Some(target_bytes), self.surface_alpha),
             self.screen_mode,
             self.text_batching,
         )
@@ -331,6 +333,16 @@ struct FrameWork {
 }
 
 impl FrameWork {
+    // Include conversion work in actual totals so admission errors retain the
+    // caller's original limit. Source passes/commands and texture accounting do
+    // not include the final surface pass or its separately budgeted attachments.
+    fn surface(transparent: bool) -> Self {
+        Self {
+            vertices: if transparent { 3 } else { 0 },
+            draw_calls: usize::from(transparent),
+            ..Self::default()
+        }
+    }
     fn scene(&mut self, statistics: SceneStatistics) {
         self.geometry(statistics, true);
     }
@@ -415,7 +427,7 @@ fn preflight(
         registry,
         referenced,
         budget,
-        None,
+        (None, false),
         super::geometry::DesktopScreenMode::Streaming,
         false,
     )
@@ -426,10 +438,11 @@ fn preflight_with_target(
     registry: &ImageAssetRegistry,
     referenced: &mut ScreenReferences,
     budget: FrameBudget,
-    target_bytes: Option<usize>,
+    target: (Option<usize>, bool),
     mode: super::geometry::DesktopScreenMode,
     text_batching: bool,
 ) -> Result<(), ScreenPresentationError> {
+    let (target_bytes, transparent) = target;
     referenced.clear();
     if referenced.images.capacity() < registry.len() {
         referenced
@@ -439,7 +452,7 @@ fn preflight_with_target(
                 requested_bytes: registry.len().saturating_mul(size_of::<ImageAssetId>()),
             })?;
     }
-    let mut work = FrameWork::default();
+    let mut work = FrameWork::surface(transparent);
     work.scene(extracted.world_scene().statistics());
     if let Some(bytes) = target_bytes {
         work.image();
@@ -654,7 +667,12 @@ fn compose(
         registry,
         &mut images.referenced,
         budget,
-        target.map(RenderTarget2d::allocation_bytes),
+        (
+            target.map(RenderTarget2d::allocation_bytes),
+            destination.is_none()
+                && renderer.requested_surface_alpha()
+                    == sim_engine::RendererSurfaceAlpha::Transparent,
+        ),
         images.screen_mode,
         images.text_batching,
     )?;
@@ -789,6 +807,30 @@ fn compose(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn transparent_source_reserves_only_final_conversion_work() {
+        use super::*;
+        let mut source = FrameWork::surface(true);
+        source.image();
+        assert_eq!(source.passes, 1);
+        assert_eq!(source.commands, 1);
+        assert_eq!(source.vertices, 9);
+        assert_eq!(source.draw_calls, 2);
+        assert_eq!(source.upload_bytes, 0);
+        assert_eq!(source.texture_bytes, 0);
+        source.validate(FrameBudget::new(1, 1, 9, 0, 0, 2)).unwrap();
+        assert!(matches!(
+            source.validate(FrameBudget::new(1, 1, 8, 0, 0, 2)),
+            Err(FrameComposerError::BudgetExceeded {
+                resource: FrameBudgetResource::Vertices,
+                limit: 8,
+                actual: 9
+            })
+        ));
+        let mut opaque = FrameWork::surface(false);
+        opaque.image();
+        opaque.validate(FrameBudget::new(1, 1, 6, 0, 0, 1)).unwrap();
+    }
     use std::cell::Cell;
 
     use super::*;
@@ -900,7 +942,7 @@ mod tests {
                 runner.image_assets(),
                 references,
                 FrameBudget::new(2, 8, 100, 65_536, 16 * 1024 * 1024, draws),
-                None,
+                (None, false),
                 super::super::geometry::DesktopScreenMode::Prepared,
                 batching,
             )
@@ -1029,7 +1071,7 @@ mod tests {
             runner.image_assets(),
             &mut referenced,
             three_d,
-            Some(64),
+            (Some(64), false),
             super::super::geometry::DesktopScreenMode::Streaming,
             false,
         )
@@ -1040,7 +1082,7 @@ mod tests {
                 runner.image_assets(),
                 &mut referenced,
                 enough,
-                Some(64),
+                (Some(64), false),
                 super::super::geometry::DesktopScreenMode::Streaming,
                 false,
             ),
@@ -1059,7 +1101,7 @@ mod tests {
                 runner.image_assets(),
                 &mut referenced,
                 short_texture,
-                Some(64),
+                (Some(64), false),
                 super::super::geometry::DesktopScreenMode::Streaming,
                 false,
             ),

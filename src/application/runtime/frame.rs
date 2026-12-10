@@ -53,11 +53,12 @@ impl<A: Action> HeadlessRunner<A> {
         }
         self.time = planned_time;
 
-        if request
-            .events()
-            .iter()
-            .any(|event| matches!(event, crate::input::InputEvent::FocusLost))
-        {
+        if request.events().iter().any(|event| {
+            matches!(
+                event,
+                crate::input::InputEvent::FocusLost | crate::input::InputEvent::InteractionChanged
+            )
+        }) {
             self.with_pointer_capture(crate::input::PointerCapture::release);
         }
 
@@ -311,10 +312,12 @@ impl<A: Action> HeadlessRunner<A> {
     ) {
         let elapsed = request.elapsed();
         let viewport = request.viewport();
-        let focus_lost = request
-            .events()
-            .iter()
-            .any(|event| matches!(event, crate::input::InputEvent::FocusLost));
+        let focus_lost = request.events().iter().any(|event| {
+            matches!(
+                event,
+                crate::input::InputEvent::FocusLost | crate::input::InputEvent::InteractionChanged
+            )
+        });
         self.active
             .world
             .insert_resource(crate::input::TextFrameState(

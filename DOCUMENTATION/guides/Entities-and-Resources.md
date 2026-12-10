@@ -96,6 +96,57 @@ missing required resources are diagnosed rather than silently creating values.
 The [persistent-score example](../../examples/persistent_score/game.rs) shows
 the complete application-resource setup and replacement path.
 
+## Receive commands from another thread
+
+An application-owned `std::sync::mpsc::sync_channel` can deliver small commands
+from a worker or platform adapter to a FrameUpdate System. The runnable
+[external-commands example](../../examples/external_commands/main.rs) uses the
+existing resource API:
+
+```bash
+cargo run --locked --no-default-features --example external_commands
+```
+
+The example has four queue slots and consumes at most two commands per frame.
+The producer uses `try_send` and handles Full and Disconnected explicitly;
+successful enqueue means queued, not applied. Repeated `SetMenuOpen(true)` is
+idempotent, unlike replaying a toggle. The example reports disconnection after
+buffered commands drain and closes its application-owned menu state. That is
+example policy, not a framework default. No native menu is drawn.
+
+Register the receiver as an Application Resource before startup. Standard
+`Receiver<T>` is not Sync, so the example wraps only the receiver in a `Mutex`.
+The System uses exclusive `AppResMut` and `Mutex::get_mut`, which acquires no
+lock. The producer owns only a sender; ordinary menu state stays in a separate
+resource without shared locking. Channel operations still use their own
+synchronization and are not a real-time scheduling guarantee.
+
+FrameUpdate continues while fixed simulation is paused. Drain commands in one
+System before the Systems that use the changed state, in explicit registration
+order. FixedUpdate already ran for this frame: a frame command cannot undo its
+gameplay. Resource changes are immediate and do not roll back on a later stage
+failure. Existing WindowControls requests are consumed by the desktop host after
+the logical frame; headless operation submits nothing to the OS.
+
+Application Resources survive World replacement, so this example deliberately
+uses application-scoped commands. A fixed-stage World commit skips FrameUpdate
+for that frame; the queued command is processed on the next complete frame.
+Document/entity jobs need generation and job identity checks; see the
+[background IO pattern](Text-Entry.md#background-file-io).
+Bound payload bytes as well as queue length when sending variable-sized data.
+Create and join workers outside Systems, and arrange cancellation so shutdown
+cannot wait on a blocked producer. The example joins its short scripted producer
+before advancing frames solely to make its assertions deterministic.
+
+This channel does **not** wake the desktop event loop. A visible host that keeps
+advancing frames can poll it even without keyboard focus, but occlusion, surface
+waiting, suspension or a stopped runner can delay delivery indefinitely. For
+overlay interaction, use the dedicated [native command sender](Desktop-Overlay.md#external-activation)
+which wakes the loop and applies the mode outside Systems. It is not a generic
+ECS/task queue. The queue example checks transport, pause and World ownership headlessly;
+it does not register global shortcuts or qualify native window focus, click
+passthrough or transparent rendering.
+
 ## Send short-lived typed events
 
 Register a `Copy` event type before startup. `EventWriter<T>` sends events and

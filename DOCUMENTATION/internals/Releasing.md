@@ -2,12 +2,23 @@
 
 [Documentation](../README.md) / Internals
 
-The current version is **Logic 0.2.0**, using registry **sim-engine = 0.5.0**,
+The checkout version is **Logic 0.3.0-dev.1**, using registry **sim-engine = 0.6.0**,
 pinned exactly without a path dependency. Version strings do not establish
 publication or qualification. The commands below prepare and verify a release;
 publication and tagging are separate actions on the tested commit.
 
 ## Engine and consumer release evidence
+
+Engine 0.6.0 is published at `aa25e4a18c62bf75ec7ffada93591ad566bf56d5`,
+tag `v0.6.0`; its crate SHA256 is
+`aff386148086f164173f15d1d0ef999af327a6dafcdb9311b15a369e0a6b29f5`.
+Its functional/CI gates passed. Its full release wrapper did not pass the
+performance gate; the maintainer explicitly accepted a performance-unqualified
+release. That exception is not a Logic performance result. This development
+Logic update and its [overlay qualification](../guides/Desktop-Overlay.md#native-qualification)
+do not establish consumer acceptance or publication.
+
+The following evidence is historical and applies to Logic 0.2 only:
 
 Engine 0.5.0 is published from commit `33e0277`, tag `v0.5.0`. Logic resolves the
 crates.io artifact; its lockfile records the registry source and checksum.

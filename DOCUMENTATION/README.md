@@ -4,7 +4,7 @@ Sim;Logic supplies the application loop, objects, input and update order.
 Sim;Engine draws the result. Your application owns its game rules, scientific
 models or other domain logic; rendered state is not the model itself.
 
-These guides describe the 0.2 API. It is pre-1.0: future minor releases may
+These guides describe the 0.3 development API. It is pre-1.0: future minor releases may
 contain documented breaking changes.
 
 ## Start here
@@ -24,6 +24,8 @@ a desktop example to testing the same application without a window.
   screen-to-world coordinates and cancellation on focus loss.
 - [Text entry and modal routing](guides/Text-Entry.md): Unicode/IME, paste,
   ordered editor input and bounded background file IO.
+- [Desktop overlay](guides/Desktop-Overlay.md): transparent surfaces, KWin rules,
+  Display/Menu interaction and external event-loop commands.
 - [Audio output](guides/Audio-Output.md): optional device output, its lifetime,
   buffer settings and diagnostics.
 
@@ -68,7 +70,8 @@ an editor, a general UI/asset-loading toolkit and a `Faulted` recovery schedule
 are not implemented. The topic guides describe their specific limits:
 pointer buttons have no global routing focus (OS capture is a separate explicit service), audio is not a World-owned voice service,
 and 3D accepts host-built textured meshes but supplies no model-file importer.
-Logic `0.2.0` depends on registry Engine `0.5.0`, pinned exactly. The guides distinguish supported paths from remaining test gaps.
+Logic `0.3.0-dev.1` depends on registry Engine `0.6.0`, pinned exactly. This checkout
+is not a published Logic release. The guides distinguish supported paths from remaining test gaps.
 
 Headless use needs neither a window nor a GPU. Desktop examples have been
 checked on Linux/Vulkan, not every platform. The [repository README](../README.md)

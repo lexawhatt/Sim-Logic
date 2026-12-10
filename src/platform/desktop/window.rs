@@ -40,9 +40,13 @@ fn select_monitor<M>(
     }
 }
 
-pub(super) fn synchronize(window: &Window, controls: &mut WindowControls) {
+pub(super) fn synchronize(window: &Window, controls: &mut WindowControls, overlay: bool) {
     if let Some(mode) = controls.pending_mode() {
-        controls.acknowledge_mode(apply_mode(window, mode));
+        controls.acknowledge_mode(if overlay {
+            WindowModeStatus::Unavailable(WindowModeFailure::OverlayManaged)
+        } else {
+            apply_mode(window, mode)
+        });
     }
     if let Some(shape) = controls.pending_cursor() {
         window.set_cursor(map_cursor(shape));

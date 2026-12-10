@@ -3,6 +3,37 @@
 User-visible changes to Sim;Logic. This project is pre-1.0; minor releases may
 contain documented breaking changes.
 
+## 0.3.0-dev.1 - Unreleased
+
+Uses published Sim;Engine 0.6.0. Adds opt-in transparent desktop surfaces and
+a one-window overlay with explicitly installed KWin rules. Ordinary windows
+remain opaque by default. This development version is not a published release.
+
+### Migration from 0.2
+
+- Use the same registry Engine 0.6.0 source for direct Engine dependencies and
+  Logic. Engine 0.5 types are not interchangeable with 0.6 types.
+- Exhaustive matches must handle `InputEvent::InteractionChanged`,
+  `InputCancellationReason::InteractionChanged`, `WindowModeFailure::OverlayManaged`
+  and the new desktop error variants. A mode change cancels held input without
+  fabricating a native focus-loss event.
+- Transparent rendering reserves one extra draw and three vertices, with a
+  separate bounded alpha-attachment budget. Existing opaque budgets are unchanged.
+
+### Added
+
+- Creation-time alpha policy, storage limits and selected-alpha diagnostics.
+- Display/Menu interaction intent, typed capability/submission/focus snapshots,
+  cancellation of gestures/text/capture and explicit named-output failure.
+- A bounded external interaction sender that wakes the native loop outside
+  Systems, including when presentation is waiting. Shortcut registration stays
+  with the application or platform adapter.
+- `desktop_overlay`, an ordinary test application with importable KWin rules,
+  and `external_commands`, a headless bounded-queue example.
+
+See the [overlay guide](DOCUMENTATION/guides/Desktop-Overlay.md) for exact external
+configuration and platform qualification limits.
+
 ## 0.2.0 - 2026-11-25
 
 Uses published Sim;Engine 0.5.0. Adds bounded semantic text input, exact text

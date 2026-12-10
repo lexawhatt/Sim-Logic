@@ -77,7 +77,7 @@ pub(super) fn frame_motion(
             super::InputEvent::RelativePointerMotion { motion: incoming } if !focus_lost => {
                 motion = motion.checked_add(*incoming)?;
             }
-            super::InputEvent::FocusLost => {
+            super::InputEvent::FocusLost | super::InputEvent::InteractionChanged => {
                 motion = RelativePointerMotion::ZERO;
                 focus_lost = true;
             }

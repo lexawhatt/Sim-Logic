@@ -105,6 +105,7 @@ fn short_event_sequences_keep_preflight_and_collection_in_sync() {
         InputEvent::pointer_moved(pointer()),
         InputEvent::PointerLeft,
         InputEvent::FocusLost,
+        InputEvent::InteractionChanged,
         InputEvent::mouse_button(MouseButton::Right, ButtonState::Pressed),
     ];
     for paused in [false, true] {
@@ -147,4 +148,37 @@ fn short_event_sequences_keep_preflight_and_collection_in_sync() {
             }
         }
     }
+}
+
+#[test]
+fn interaction_change_cancels_controls_without_reporting_native_focus_loss() {
+    let mut input = input();
+    collect(
+        &mut input,
+        &[
+            InputEvent::pointer_moved(pointer()),
+            InputEvent::key(PhysicalKeyCode::Space, ButtonState::Pressed),
+            InputEvent::mouse_button(MouseButton::Left, ButtonState::Pressed),
+        ],
+        false,
+    )
+    .unwrap();
+    collect(&mut input, &[InputEvent::InteractionChanged], false).unwrap();
+    assert!(!input.focus_lost);
+    assert_eq!(input.pointer, None);
+    assert!(input.held_action_counts.is_empty());
+    assert_eq!(input.frame_edges.len(), 2);
+    assert!(input.frame_edges.iter().all(
+        |edge| edge.cancellation_reason() == Some(InputCancellationReason::InteractionChanged)
+    ));
+    collect(
+        &mut input,
+        &[
+            InputEvent::key(PhysicalKeyCode::Space, ButtonState::Released),
+            InputEvent::mouse_button(MouseButton::Left, ButtonState::Released),
+        ],
+        false,
+    )
+    .unwrap();
+    assert!(input.frame_edges.is_empty());
 }

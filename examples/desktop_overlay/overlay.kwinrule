@@ -1,0 +1,30 @@
+[overlay-display]
+Description=Sim Logic overlay display
+wmclass=org.simlogic.overlay_probe
+wmclassmatch=1
+title=.* \\[SimLogic:Display\\]$
+titlematch=3
+acceptfocus=false
+acceptfocusrule=2
+
+[overlay-menu]
+Description=Sim Logic overlay menu
+wmclass=org.simlogic.overlay_probe
+wmclassmatch=1
+title=.* \\[SimLogic:Menu\\]$
+titlematch=3
+acceptfocus=true
+acceptfocusrule=2
+
+[overlay-base]
+Description=Sim Logic overlay placement
+wmclass=org.simlogic.overlay_probe
+wmclassmatch=1
+above=true
+aboverule=2
+layer=8
+layerrule=2
+position=80,80
+positionrule=2
+screen=0
+screenrule=2

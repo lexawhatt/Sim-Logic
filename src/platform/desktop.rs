@@ -12,12 +12,19 @@ mod budget_recovery;
 mod capture;
 #[path = "desktop/draw_plan.rs"]
 mod draw_plan;
+#[path = "desktop/external_commands.rs"]
+mod external_commands;
 #[path = "desktop/geometry.rs"]
 mod geometry;
 #[path = "desktop/images.rs"]
 mod images;
 #[path = "desktop/keyboard.rs"]
 mod keyboard;
+#[path = "desktop/overlay.rs"]
+mod overlay;
+#[cfg(all(test, target_os = "linux", feature = "text"))]
+#[path = "desktop/overlay_gpu.rs"]
+mod overlay_gpu;
 #[path = "desktop/pointer.rs"]
 mod pointer;
 #[cfg(feature = "text")]
@@ -29,7 +36,11 @@ mod three_d;
 mod timing;
 #[path = "desktop/window.rs"]
 mod window;
+use crate::window::{OverlayFailure, OverlayInteraction, OverlayRequestStatus, OverlayWindowState};
+pub use external_commands::{DesktopCommandSendError, DesktopCommandSender};
 use keyboard::map_key;
+pub use overlay::{DesktopOverlayConfig, DesktopOverlayConfigError};
+pub use sim_engine::{RenderTargetBudget, RendererSurfaceAlpha, RendererSurfaceAlphaMode};
 #[cfg(test)]
 use winit::keyboard::KeyCode;
 
@@ -100,6 +111,10 @@ pub struct DesktopConfig {
     text_batching: bool,
     gpu_timing: bool,
     window_mode: crate::window::WindowMode,
+    surface_alpha: RendererSurfaceAlpha,
+    surface_alpha_budget: RenderTargetBudget,
+    overlay: Option<DesktopOverlayConfig>,
+    external_commands: Option<DesktopCommandSender>,
 }
 
 impl Default for DesktopConfig {
@@ -114,11 +129,59 @@ impl Default for DesktopConfig {
             text_batching: true,
             gpu_timing: false,
             window_mode: crate::window::WindowMode::Windowed,
+            surface_alpha: RendererSurfaceAlpha::Opaque,
+            surface_alpha_budget: RenderTargetBudget::new(256 * 1024 * 1024, 512 * 1024 * 1024),
+            overlay: None,
+            external_commands: None,
         }
     }
 }
 
 impl DesktopConfig {
+    /// Selects Engine surface alpha and the native transparent-window attribute.
+    /// Opaque is the ordinary default. Transparent requires an alpha-capable
+    /// surface and a transparent WorldBackground; no opaque fallback is made.
+    pub fn set_surface_alpha(&mut self, alpha: RendererSurfaceAlpha) -> &mut Self {
+        self.surface_alpha = alpha;
+        self
+    }
+    /// Returns requested surface policy, not observed compositor transparency.
+    pub const fn surface_alpha(&self) -> RendererSurfaceAlpha {
+        self.surface_alpha
+    }
+    /// Sets nominal transparent-attachment final/peak byte limits. Includes MSAA
+    /// and old+new replacement overlap; excludes swapchain/driver memory.
+    pub fn set_surface_alpha_budget(&mut self, budget: RenderTargetBudget) -> &mut Self {
+        self.surface_alpha_budget = budget;
+        self
+    }
+    /// Returns the separate alpha-attachment budget (256/512 MiB by default).
+    pub const fn surface_alpha_budget(&self) -> RenderTargetBudget {
+        self.surface_alpha_budget
+    }
+    /// Enables an externally configured KWin overlay and requires transparent
+    /// rendering. Ordinary defaults are unchanged when this is never called.
+    /// Disabling the overlay leaves the explicitly selected alpha policy intact.
+    pub fn set_overlay(&mut self, overlay: Option<DesktopOverlayConfig>) -> &mut Self {
+        if overlay.is_some() {
+            self.surface_alpha = RendererSurfaceAlpha::Transparent;
+        }
+        self.overlay = overlay;
+        self
+    }
+    /// Returns the creation-time overlay policy, if enabled.
+    pub fn overlay(&self) -> Option<&DesktopOverlayConfig> {
+        self.overlay.as_ref()
+    }
+    /// Enables a one-slot external interaction mailbox and returns its sender.
+    /// Calls before run return NotRunning; after exit they return Closed.
+    /// Cloning this config shares the same single-use channel, not a second host.
+    pub fn command_sender(&mut self) -> DesktopCommandSender {
+        self.external_commands
+            .get_or_insert_with(DesktopCommandSender::default)
+            .clone()
+    }
+
     /// Groups adjacent same-atlas labels into retained glyph batches (default).
     /// Groups contain at most 256 labels and never cross geometry or images.
     /// Disable for the individual-run baseline. Has no effect without `text`.
@@ -176,6 +239,10 @@ impl DesktopConfig {
             text_batching: true,
             gpu_timing: false,
             window_mode: crate::window::WindowMode::Windowed,
+            surface_alpha: RendererSurfaceAlpha::Opaque,
+            surface_alpha_budget: RenderTargetBudget::new(256 * 1024 * 1024, 512 * 1024 * 1024),
+            overlay: None,
+            external_commands: None,
         })
     }
 
@@ -291,6 +358,8 @@ pub enum DesktopExitReason {
 /// Frame counts and final detailed reports retained after a successful exit.
 #[derive(Debug, Default)]
 pub struct DesktopRunReport {
+    surface_alpha: Option<DesktopSurfaceAlpha>,
+    overlay: OverlayWindowState,
     logic_frames: u64,
     drawn_frames: u64,
     skipped_frames: u64,
@@ -317,7 +386,27 @@ pub struct DesktopRunReport {
     gpu_timings: DesktopGpuTimings,
 }
 
+/// Last Engine-reported alpha selection and retained nominal bytes, not a visual acknowledgement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DesktopSurfaceAlpha {
+    /// Requested policy, preserved across resize/recovery.
+    pub requested: RendererSurfaceAlpha,
+    /// Actual selected native alpha mode.
+    pub selected: RendererSurfaceAlphaMode,
+    /// Nominal retained attachment bytes, excluding driver/swapchain memory.
+    pub allocation_bytes: usize,
+}
+
 impl DesktopRunReport {
+    /// Returns the most recent native alpha diagnostics after initialization/resize/recovery.
+    pub const fn surface_alpha(&self) -> Option<DesktopSurfaceAlpha> {
+        self.surface_alpha
+    }
+    /// Returns final overlay submission/focus evidence independently of rendering.
+    pub const fn overlay_state(&self) -> OverlayWindowState {
+        self.overlay
+    }
+
     /// Last successful composition's glyph-batch preparation, separate from
     /// source label/atlas preparation and renderer frame uploads.
     #[cfg(feature = "text")]
@@ -448,6 +537,10 @@ impl DesktopRunReport {
 /// Fatal reason the one-window desktop loop stopped.
 #[derive(Debug)]
 pub enum DesktopRunError {
+    /// Required overlay capability or explicit output failed; no ordinary-window fallback.
+    Overlay(OverlayFailure),
+    /// External control channel could not be attached to this host.
+    ExternalCommands(DesktopCommandSendError),
     /// Initial layered view requested ContinueUi without its feedback resource.
     LayeredConfiguration(DesktopThreeDError),
     /// The shared logical runner could not be built.
@@ -542,6 +635,8 @@ pub enum DesktopRunError {
 impl fmt::Display for DesktopRunError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Overlay(error) => write!(formatter, "{error}"),
+            Self::ExternalCommands(error) => write!(formatter, "{error}"),
             Self::LayeredConfiguration(error) => {
                 write!(formatter, "layered configuration failed: {error}")
             }
@@ -602,6 +697,8 @@ impl fmt::Display for DesktopRunError {
 impl Error for DesktopRunError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
+            Self::Overlay(error) => Some(error),
+            Self::ExternalCommands(error) => Some(error),
             Self::LayeredConfiguration(error) => Some(error),
             Self::Runner(error) => Some(error),
             Self::EventLoop(error) => Some(error),
@@ -654,7 +751,23 @@ pub(crate) fn run<A: Action>(
             DesktopThreeDError::MissingLayeredFeedback,
         ));
     }
-    let event_loop = EventLoop::new().map_err(DesktopRunError::EventLoop)?;
+    if (config.overlay.is_some() || config.external_commands.is_some())
+        && runner
+            .app_resource::<crate::window::WindowControls>()
+            .is_none()
+    {
+        return Err(DesktopRunError::Overlay(
+            OverlayFailure::MissingWindowControls,
+        ));
+    }
+    let event_loop = EventLoop::<external_commands::Wake>::with_user_event()
+        .build()
+        .map_err(DesktopRunError::EventLoop)?;
+    if let Some(sender) = &config.external_commands {
+        sender
+            .attach(event_loop.create_proxy())
+            .map_err(DesktopRunError::ExternalCommands)?;
+    }
     let mut desktop = DesktopHost::new(
         runner,
         config,
@@ -670,9 +783,9 @@ pub(crate) fn run<A: Action>(
         .renderer
         .as_ref()
         .map(|renderer| format!("{:?}", renderer.diagnostics()));
-    match desktop.fatal {
+    match desktop.fatal.take() {
         Some(error) => Err(error),
-        None => Ok(desktop.report),
+        None => Ok(std::mem::take(&mut desktop.report)),
     }
 }
 
@@ -694,6 +807,10 @@ struct DesktopHost<A: Action> {
     modifiers: winit::keyboard::ModifiersState,
     input_failure: Option<InputBufferFailure>,
     held_keys: [bool; SUPPORTED_PHYSICAL_KEY_COUNT],
+    suppressed_keys: [bool; SUPPORTED_PHYSICAL_KEY_COUNT],
+    held_mouse: [bool; 3],
+    suppressed_mouse: [bool; 3],
+    overlay_interaction: Option<OverlayInteraction>,
     pointer_geometry: DesktopPointerGeometry,
     capture: DesktopCapture,
     window_occluded: bool,
@@ -714,6 +831,7 @@ impl<A: Action> DesktopHost<A> {
         let mut images = DesktopImages::new();
         images.screen_mode = config.screen_mode;
         images.text_batching = config.text_batching;
+        images.surface_alpha = config.surface_alpha == RendererSurfaceAlpha::Transparent;
         Self {
             runner,
             config,
@@ -732,6 +850,10 @@ impl<A: Action> DesktopHost<A> {
             modifiers: winit::keyboard::ModifiersState::empty(),
             input_failure: None,
             held_keys: [false; SUPPORTED_PHYSICAL_KEY_COUNT],
+            suppressed_keys: [false; SUPPORTED_PHYSICAL_KEY_COUNT],
+            held_mouse: [false; 3],
+            suppressed_mouse: [false; 3],
+            overlay_interaction: None,
             pointer_geometry: DesktopPointerGeometry::empty(),
             capture: DesktopCapture::new(),
             window_occluded: false,
@@ -759,6 +881,10 @@ impl<A: Action> DesktopHost<A> {
     }
 
     fn synchronize_capture(&mut self) {
+        if self.overlay_interaction == Some(OverlayInteraction::Display) {
+            self.release_capture();
+            return;
+        }
         if self
             .runner
             .app_resource::<PointerCapture>()
@@ -795,7 +921,9 @@ impl<A: Action> DesktopHost<A> {
     }
 
     fn collect_mouse_wheel(&mut self, delta: MouseScrollDelta) -> Result<(), DesktopPointerError> {
-        if self.input_failure.is_some() {
+        if self.input_failure.is_some()
+            || self.overlay_interaction == Some(OverlayInteraction::Display)
+        {
             return Ok(());
         }
         // Do not merge wheel events: a line and a pixel have different units,
@@ -812,10 +940,11 @@ impl<A: Action> DesktopHost<A> {
     }
 
     fn synchronize_text_input(&mut self) {
-        let enabled = self
-            .runner
-            .app_resource::<crate::window::WindowControls>()
-            .is_some_and(crate::window::WindowControls::text_input);
+        let enabled = self.overlay_interaction != Some(OverlayInteraction::Display)
+            && self
+                .runner
+                .app_resource::<crate::window::WindowControls>()
+                .is_some_and(crate::window::WindowControls::text_input);
         if enabled != self.text_enabled {
             self.text_enabled = enabled;
             self.ime_enabled = false;
@@ -878,6 +1007,16 @@ impl<A: Action> DesktopHost<A> {
     }
 
     fn collect_physical_key(&mut self, key: PhysicalKeyCode, state: ButtonState) {
+        let index = physical_key_index(key);
+        if self.suppressed_keys[index] {
+            if state == ButtonState::Released {
+                self.suppressed_keys[index] = false;
+            }
+            return;
+        }
+        if self.overlay_interaction == Some(OverlayInteraction::Display) {
+            return;
+        }
         if self.collect_input(InputEvent::key(key, state)) {
             self.held_keys[physical_key_index(key)] = state == ButtonState::Pressed;
         }
@@ -924,7 +1063,10 @@ impl<A: Action> DesktopHost<A> {
         &mut self,
         position: PhysicalPosition<f64>,
     ) -> Result<(), DesktopPointerError> {
-        if self.input_failure.is_some() || self.capture.accepts_motion() {
+        if self.input_failure.is_some()
+            || self.capture.accepts_motion()
+            || self.overlay_interaction == Some(OverlayInteraction::Display)
+        {
             return Ok(());
         }
         let mut geometry = self.pointer_geometry;
@@ -937,7 +1079,24 @@ impl<A: Action> DesktopHost<A> {
 
     fn collect_mouse_button(&mut self, button: winit::event::MouseButton, state: ElementState) {
         if let Some(button) = pointer::map_mouse_button(button) {
-            self.collect_input(InputEvent::mouse_button(button, map_button_state(state)));
+            let index = match button {
+                crate::input::MouseButton::Left => 0,
+                crate::input::MouseButton::Right => 1,
+                crate::input::MouseButton::Middle => 2,
+            };
+            let state = map_button_state(state);
+            if self.suppressed_mouse[index] {
+                if state == ButtonState::Released {
+                    self.suppressed_mouse[index] = false;
+                }
+                return;
+            }
+            if self.overlay_interaction == Some(OverlayInteraction::Display) {
+                return;
+            }
+            if self.collect_input(InputEvent::mouse_button(button, state)) {
+                self.held_mouse[index] = state == ButtonState::Pressed;
+            }
         }
     }
 
@@ -984,6 +1143,12 @@ impl<A: Action> DesktopHost<A> {
             .retain(|event| !matches!(event, InputEvent::Text { .. }));
         self.collect_text(crate::input::TextEvent::Cancel);
         self.text_focused = false;
+        self.suppressed_keys.fill(false);
+        self.suppressed_mouse.fill(false);
+        self.held_mouse.fill(false);
+        self.runner
+            .with_window_controls(|controls| controls.observe_focus(false));
+        self.capture_overlay_state();
         self.ime_enabled = false;
         self.modifiers = winit::keyboard::ModifiersState::empty();
         self.capture.set_focused(false);
@@ -999,6 +1164,10 @@ impl<A: Action> DesktopHost<A> {
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         if !callback_may_run(self.fatal.is_some(), event_loop.exiting()) {
+            return;
+        }
+        if let Err(error) = self.check_overlay_output(event_loop) {
+            self.stop(event_loop, DesktopRunError::Overlay(error));
             return;
         }
         // Service ready timestamps even when input, occlusion or an application
@@ -1058,10 +1227,15 @@ impl<A: Action> DesktopHost<A> {
             }
             FrameOutcome::Advanced(report) => report,
         };
+        if let Err(error) = self.synchronize_overlay() {
+            self.stop(event_loop, DesktopRunError::Overlay(error));
+            return;
+        }
         self.synchronize_capture();
         if let Some(window) = self.window.as_deref() {
-            self.runner
-                .with_window_controls(|controls| window::synchronize(window, controls));
+            self.runner.with_window_controls(|controls| {
+                window::synchronize(window, controls, self.config.overlay.is_some())
+            });
         }
         self.report.logic_frames = self.report.logic_frames.saturating_add(1);
         if let Some(updates) = report.extracted_generation().and_then(|generation| {
@@ -1392,58 +1566,21 @@ impl<A: Action> DesktopHost<A> {
                 RendererFailureAction::RecoverDeviceAndSurface {
                     reset_wall_clock_on_success,
                 } => {
-                    let Some(renderer) = self.renderer.as_mut() else {
-                        return;
-                    };
-                    match pollster::block_on(renderer.recover_device_and_surface()) {
-                        Ok(()) => {
-                            self.images.clear();
-                            self.report.device_recoveries =
-                                self.report.device_recoveries.saturating_add(1);
-                            self.report.gpu_timings.reset(
-                                self.report.device_recoveries,
-                                renderer.gpu_timing_statistics(),
-                            );
-                            self.report.last_render_frame = None;
-                            self.report.last_screen_updates = None;
-                            #[cfg(feature = "text")]
-                            {
-                                self.report.last_text_updates = None;
-                            }
-                            let restoring_layered = self.three_d.has_layered_scenes();
-                            self.report.last_layered_frame = None;
-                            self.report.last_three_d_frame = None;
-                            self.report.last_three_d_updates = None;
-                            if let Err(error) = self.three_d.restore(renderer) {
-                                self.stop(
-                                    event_loop,
-                                    DesktopRunError::ThreeDPreparation {
-                                        error,
-                                        logic_frame: Box::new(report),
-                                    },
-                                );
-                                return;
-                            }
-                            if restoring_layered {
-                                self.report.layered_statistics.restored =
-                                    self.report.layered_statistics.restored.saturating_add(1);
-                            }
-
-                            if reset_wall_clock_on_success {
-                                self.last_frame = Instant::now();
-                            }
-                            self.surface_waiting = false;
-                        }
-                        Err(error) => {
-                            self.stop(
-                                event_loop,
-                                DesktopRunError::Recovery {
+                    if let Err(error) = self.recover_renderer(reset_wall_clock_on_success) {
+                        let error = match error {
+                            DesktopRecoveryError::Renderer(error) => DesktopRunError::Recovery {
+                                error,
+                                logic_frame: Box::new(report),
+                            },
+                            DesktopRecoveryError::ThreeD(error) => {
+                                DesktopRunError::ThreeDPreparation {
                                     error,
                                     logic_frame: Box::new(report),
-                                },
-                            );
-                            return;
-                        }
+                                }
+                            }
+                        };
+                        self.stop(event_loop, error);
+                        return;
                     }
                 }
                 RendererFailureAction::Fail => {
@@ -1459,6 +1596,45 @@ impl<A: Action> DesktopHost<A> {
             },
         }
         self.report.last_logic_frame = Some(report);
+    }
+
+    // Shared by surface-loss handling and the ignored native lifecycle probe.
+    // The probe replaces a healthy device; it does not simulate driver loss.
+    fn recover_renderer(&mut self, reset_wall_clock: bool) -> Result<(), DesktopRecoveryError> {
+        let Some(renderer) = self.renderer.as_mut() else {
+            return Ok(());
+        };
+        pollster::block_on(renderer.recover_device_and_surface())
+            .map_err(DesktopRecoveryError::Renderer)?;
+        self.images.clear();
+        self.report.device_recoveries = self.report.device_recoveries.saturating_add(1);
+        self.report.gpu_timings.reset(
+            self.report.device_recoveries,
+            renderer.gpu_timing_statistics(),
+        );
+        self.report.last_render_frame = None;
+        self.report.last_screen_updates = None;
+        #[cfg(feature = "text")]
+        {
+            self.report.last_text_updates = None;
+        }
+        let restoring_layered = self.three_d.has_layered_scenes();
+        self.report.last_layered_frame = None;
+        self.report.last_three_d_frame = None;
+        self.report.last_three_d_updates = None;
+        self.three_d
+            .restore(renderer)
+            .map_err(DesktopRecoveryError::ThreeD)?;
+        if restoring_layered {
+            self.report.layered_statistics.restored =
+                self.report.layered_statistics.restored.saturating_add(1);
+        }
+        if reset_wall_clock {
+            self.last_frame = Instant::now();
+        }
+        self.surface_waiting = false;
+        self.capture_overlay_state();
+        Ok(())
     }
 
     fn handle_skip(&mut self, status: RendererSurfaceStatus) -> Result<(), SkipHandlingError> {
@@ -1492,17 +1668,89 @@ impl<A: Action> DesktopHost<A> {
     }
 }
 
-impl<A: Action> ApplicationHandler for DesktopHost<A> {
+impl<A: Action> Drop for DesktopHost<A> {
+    fn drop(&mut self) {
+        if let Some(sender) = &self.config.external_commands {
+            sender.close();
+        }
+    }
+}
+
+impl<A: Action> ApplicationHandler<external_commands::Wake> for DesktopHost<A> {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, _: external_commands::Wake) {
+        if !callback_may_run(self.fatal.is_some(), event_loop.exiting()) {
+            return;
+        }
+        let mode = match self
+            .config
+            .external_commands
+            .as_ref()
+            .map(DesktopCommandSender::take)
+            .transpose()
+        {
+            Ok(mode) => mode.flatten(),
+            Err(error) => {
+                self.stop(event_loop, DesktopRunError::ExternalCommands(error));
+                return;
+            }
+        };
+        if let Some(mode) = mode {
+            self.runner
+                .with_window_controls(|controls| controls.request_overlay_interaction(mode));
+            // Native callbacks run sequentially outside Systems. This boundary
+            // works even when no logical frame or surface presentation is pending.
+            if let Err(error) = self.synchronize_overlay() {
+                self.stop(event_loop, DesktopRunError::Overlay(error));
+            }
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if !callback_may_run(self.fatal.is_some(), event_loop.exiting()) || self.window.is_some() {
             return;
         }
+        let initial_interaction = self
+            .runner
+            .app_resource::<crate::window::WindowControls>()
+            .and_then(crate::window::WindowControls::pending_overlay_interaction)
+            .or_else(|| {
+                self.config
+                    .overlay
+                    .as_ref()
+                    .map(DesktopOverlayConfig::interaction)
+            });
+        if self.config.overlay.is_some() {
+            if let Err(error) = overlay::validate_backend(event_loop) {
+                self.stop(event_loop, DesktopRunError::Overlay(error));
+                return;
+            }
+            if self.config.surface_alpha != RendererSurfaceAlpha::Transparent {
+                self.stop(
+                    event_loop,
+                    DesktopRunError::Overlay(OverlayFailure::TransparencyRequired),
+                );
+                return;
+            }
+        }
+        let title = match initial_interaction.filter(|_| self.config.overlay.is_some()) {
+            Some(mode) => overlay::title(&self.config.title, mode),
+            None => self.config.title.clone(),
+        };
         let attributes = Window::default_attributes()
-            .with_title(self.config.title.clone())
+            .with_title(title)
+            .with_transparent(self.config.surface_alpha == RendererSurfaceAlpha::Transparent)
+            .with_decorations(self.config.overlay.is_none())
             .with_inner_size(LogicalSize::new(
                 self.config.logical_width,
                 self.config.logical_height,
             ));
+        #[cfg(target_os = "linux")]
+        let attributes = if let Some(config) = &self.config.overlay {
+            use winit::platform::wayland::WindowAttributesExtWayland;
+            attributes.with_name(config.application_id(), "")
+        } else {
+            attributes
+        };
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => {
@@ -1515,6 +1763,31 @@ impl<A: Action> ApplicationHandler for DesktopHost<A> {
             .app_resource::<crate::window::WindowControls>()
             .and_then(crate::window::WindowControls::pending_mode)
             .unwrap_or(self.config.window_mode);
+        if self.config.overlay.is_some() && initial_mode != crate::window::WindowMode::Windowed {
+            self.stop(
+                event_loop,
+                DesktopRunError::Overlay(OverlayFailure::ConflictingWindowMode),
+            );
+            return;
+        }
+        if let Some(config) = &self.config.overlay {
+            if let Err(error) = overlay::validate_output(event_loop, &window, config) {
+                self.stop(event_loop, DesktopRunError::Overlay(error));
+                return;
+            }
+            let interaction = initial_interaction.unwrap_or(OverlayInteraction::Display);
+            if let Err(error) = overlay::submit(&window, &self.config.title, interaction) {
+                self.stop(event_loop, DesktopRunError::Overlay(error));
+                return;
+            }
+            self.overlay_interaction = Some(interaction);
+            self.text_focused = window.has_focus();
+            self.runner.with_window_controls(|controls| {
+                controls.request_overlay_interaction(interaction);
+                controls.acknowledge_overlay(OverlayRequestStatus::Submitted(interaction));
+                controls.observe_overlay(overlay::capabilities(), window.has_focus());
+            });
+        }
         let initial_status = window::apply_mode(&window, initial_mode);
         self.runner
             .with_window_controls(|controls| controls.acknowledge_mode(initial_status));
@@ -1532,7 +1805,10 @@ impl<A: Action> ApplicationHandler for DesktopHost<A> {
             }
         };
         let options = match WgpuRendererOptions::new(self.config.present_mode, scale_factor) {
-            Ok(options) => options.with_gpu_timing(self.config.gpu_timing),
+            Ok(options) => options
+                .with_gpu_timing(self.config.gpu_timing)
+                .with_surface_alpha(self.config.surface_alpha)
+                .with_surface_alpha_budget(self.config.surface_alpha_budget),
             Err(error) => {
                 self.stop(event_loop, DesktopRunError::RendererConfiguration(error));
                 return;
@@ -1564,6 +1840,7 @@ impl<A: Action> ApplicationHandler for DesktopHost<A> {
         self.images.clear();
         self.three_d.clear();
         self.renderer = Some(renderer);
+        self.capture_overlay_state();
     }
 
     fn window_event(
@@ -1594,10 +1871,13 @@ impl<A: Action> ApplicationHandler for DesktopHost<A> {
                 is_synthetic,
                 ..
             } => {
+                let suppressed_text = map_key(event.physical_key)
+                    .is_some_and(|key| self.suppressed_keys[physical_key_index(key)]);
                 self.collect_key(event.physical_key, event.state, is_synthetic, event.repeat);
                 if self.text_enabled
                     && self.text_focused
                     && !is_synthetic
+                    && !suppressed_text
                     && event.state == ElementState::Pressed
                 {
                     match keyboard::semantic_text(&event, self.ime_enabled, self.modifiers) {
@@ -1644,6 +1924,9 @@ impl<A: Action> ApplicationHandler for DesktopHost<A> {
             WindowEvent::Focused(false) => self.collect_focus_loss(),
             WindowEvent::Focused(true) => {
                 self.text_focused = true;
+                self.runner
+                    .with_window_controls(|controls| controls.observe_focus(true));
+                self.capture_overlay_state();
                 self.capture.set_focused(true);
                 self.surface_waiting = false;
             }
@@ -1688,6 +1971,13 @@ impl<A: Action> ApplicationHandler for DesktopHost<A> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if callback_may_run(self.fatal.is_some(), event_loop.exiting()) {
+            if let Err(error) = self.check_overlay_output(event_loop) {
+                self.stop(event_loop, DesktopRunError::Overlay(error));
+                return;
+            }
+            self.capture_overlay_state();
+        }
         if callback_may_run(self.fatal.is_some(), event_loop.exiting())
             && !self.window_occluded
             && !self.surface_waiting
@@ -1747,6 +2037,12 @@ enum RendererFailureAction {
 enum SkipHandlingError {
     RendererConfiguration(RendererConfigurationError),
     Presentation(FrameComposerError),
+}
+
+#[derive(Debug)]
+enum DesktopRecoveryError {
+    Renderer(RendererInitError),
+    ThreeD(DesktopThreeDError),
 }
 
 fn advance_shared_core<A: Action>(
