@@ -3,13 +3,15 @@
 User-visible changes to Sim;Logic. This project is pre-1.0; minor releases may
 contain documented breaking changes.
 
-## 0.3.0-dev.1 - Unreleased
+## 0.3.0 - 2026-12-10
 
 Uses published Sim;Engine 0.6.0. Adds opt-in transparent desktop surfaces and
 a one-window overlay with explicitly installed KWin rules. Ordinary windows
-remain opaque by default. This development version is not a published release.
+remain opaque by default.
 
 ### Migration from 0.2
+
+- Update the Logic requirement to `0.3.0`; `0.2` does not match this minor release.
 
 - Use the same registry Engine 0.6.0 source for direct Engine dependencies and
   Logic. Engine 0.5 types are not interchangeable with 0.6 types.

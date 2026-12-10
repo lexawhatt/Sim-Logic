@@ -11,7 +11,7 @@ Enable audio independently of the desktop renderer:
 
 ```toml
 [dependencies]
-sim-logic = { version = "0.2.0", default-features = false, features = ["audio"] }
+sim-logic = { version = "0.3.0", default-features = false, features = ["audio"] }
 ```
 
 Keep the default features enabled as well when using the desktop application

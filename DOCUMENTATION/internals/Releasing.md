@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) / Internals
 
-The checkout version is **Logic 0.3.0-dev.1**, using registry **sim-engine = 0.6.0**,
+The current version is **Logic 0.3.0**, using registry **sim-engine = 0.6.0**,
 pinned exactly without a path dependency. Version strings do not establish
 publication or qualification. The commands below prepare and verify a release;
 publication and tagging are separate actions on the tested commit.
@@ -14,7 +14,7 @@ tag `v0.6.0`; its crate SHA256 is
 `aff386148086f164173f15d1d0ef999af327a6dafcdb9311b15a369e0a6b29f5`.
 Its functional/CI gates passed. Its full release wrapper did not pass the
 performance gate; the maintainer explicitly accepted a performance-unqualified
-release. That exception is not a Logic performance result. This development
+release. That exception is not a Logic performance result. This
 Logic update and its [overlay qualification](../guides/Desktop-Overlay.md#native-qualification)
 do not establish consumer acceptance or publication.
 

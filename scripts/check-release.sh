@@ -12,7 +12,7 @@ cargo check --locked --no-default-features --features headless-text
 cargo check --locked --no-default-features --features desktop,headless-text
 cargo test --locked --all-features
 cargo clippy --locked --all-features --all-targets -- -D warnings
-cargo test --manifest-path tests/consumers/budget_api/Cargo.toml --target-dir target
+cargo test --manifest-path tests/consumers/budget_api/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}"
 RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings" cargo doc --locked --all-features --no-deps
 cargo package --locked --all-features --allow-dirty
 python3 scripts/check-package.py

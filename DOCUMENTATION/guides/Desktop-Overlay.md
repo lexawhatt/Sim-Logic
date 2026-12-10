@@ -2,10 +2,10 @@
 
 [Documentation](../README.md) / Application guides
 
-The 0.3 development host can create one transparent, undecorated window and
+The 0.3 host can create one transparent, undecorated window and
 switch the whole window between Display and Menu interaction. It uses registry
 Engine 0.6.0 for alpha composition. Ordinary desktop configurations stay opaque.
-This API is available from the checkout; Logic 0.2 on crates.io does not include it.
+This API requires Logic 0.3 or later.
 
 KDE/Wayland support requires **external KWin rules**. Logic neither installs
 them nor confirms their presence. The host does not search for another

@@ -50,12 +50,11 @@ Run any of them with `cargo run --release --example <name>`.
 
 ## A complete headless program
 
-For a separate Cargo project using the published 0.2 release, add this dependency
-(the program also works with the development checkout):
+For a separate Cargo project, add this dependency:
 
 ```toml
 [dependencies]
-sim-logic = { version = "0.2.0", default-features = false }
+sim-logic = { version = "0.3.0", default-features = false }
 ```
 
 Copy this complete program into `src/main.rs` and run `cargo run`.
