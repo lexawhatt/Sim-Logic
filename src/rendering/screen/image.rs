@@ -84,7 +84,7 @@ impl ImageRegion {
         Ok(())
     }
 
-    fn validate_image(self, image: ImageAssetId) -> Result<(), ImageVisualError> {
+    pub(crate) fn validate_image(self, image: ImageAssetId) -> Result<(), ImageVisualError> {
         self.validate()?;
         if self.x + self.width > image.width() || self.y + self.height > image.height() {
             return Err(ImageVisualError::RegionOutOfBounds {

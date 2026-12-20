@@ -18,13 +18,19 @@ a physics engine or a second renderer.
 - A retained 3D bridge for host-built meshes, materials, lighting and textures.
 - Optional audio output, explicit resource limits and presentation diagnostics.
 
-**Sim;Logic 0.3.0** uses registry **Sim;Engine 0.6.0**,
+**Development branch 0.4.0-dev.1** requires the sibling Engine
+`../Sim-Engine` at `0.7.0-dev.1`. Use a single local Engine path for this
+checkout and direct dependencies. See [World views](DOCUMENTATION/rendering/World-Views.md)
+and [ordered input and runtime bindings](DOCUMENTATION/guides/Pointer-Input.md#delayed-input-and-aim).
+Run `cargo run --locked --example world_views` to try the new API.
+
+**Published Sim;Logic 0.3.0** uses registry **Sim;Engine 0.6.0**,
 pinned exactly. This update adds an opt-in
 [KWin/Wayland overlay](DOCUMENTATION/guides/Desktop-Overlay.md).
 The API is pre-1.0; minor releases may change it. See the
 [migration notes](CHANGELOG.md#migration-from-02).
 
-## Install
+## Install the published version
 
 Rust **1.95 or newer** is required. Add Sim;Logic to your Cargo manifest:
 

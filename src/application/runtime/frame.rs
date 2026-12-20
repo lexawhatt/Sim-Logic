@@ -42,14 +42,23 @@ impl<A: Action> HeadlessRunner<A> {
             Ok(timing) => timing,
             Err(error) => return FrameOutcome::Rejected(BeginFrameRejection::Time(error)),
         };
-        if let Err(error) = self.input.collect_frame(
+        let controls = self
+            .application_resources
+            .get::<crate::input::BindingControls<A>>(&self.active.world);
+        if let Err(error) = self.input.collect_routed(
             request.events(),
             self.time.is_paused(),
-            self.application,
-            self.active.generation,
-            self.frame_index,
+            (self.application, self.active.generation, self.frame_index),
+            request.camera_for(self.active.generation),
+            controls,
         ) {
             return FrameOutcome::Rejected(BeginFrameRejection::Input(error));
+        }
+        if controls.is_some() {
+            self.application_resources
+                .with_mut(&mut self.active.world, |settings| {
+                    self.input.acknowledge_bindings(settings)
+                });
         }
         self.time = planned_time;
 

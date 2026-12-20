@@ -77,6 +77,8 @@ pub mod render;
 pub mod resources;
 #[path = "rendering/screen.rs"]
 pub mod screen;
+#[path = "rendering/sprite.rs"]
+pub mod sprite;
 #[path = "ecs/system.rs"]
 pub mod system;
 #[cfg(feature = "headless-text")]
@@ -163,9 +165,9 @@ pub mod prelude {
         DesktopCommandSendError, DesktopCommandSender, DesktopConfig, DesktopExitReason,
         DesktopGpuTimingSample, DesktopGpuTimings, DesktopImageError, DesktopOverlayConfig,
         DesktopOverlayConfigError, DesktopPointerError, DesktopRunError, DesktopRunReport,
-        DesktopScreenError, DesktopScreenMode, DesktopScreenUpdates, DesktopSurfaceAlpha,
-        DesktopThreeDError, DesktopThreeDUpdates, RenderTargetBudget, RendererSurfaceAlpha,
-        RendererSurfaceAlphaMode,
+        DesktopScreenError, DesktopScreenMode, DesktopScreenUpdates, DesktopSnapshot,
+        DesktopSurfaceAlpha, DesktopThreeDError, DesktopThreeDUpdates, RenderTargetBudget,
+        RendererSurfaceAlpha, RendererSurfaceAlphaMode, ViewError, WorldPass, WorldPassReport,
     };
     pub use crate::events::{EventReader, EventSendError, EventWriter, WorldEvent};
     pub use crate::headless::{
@@ -177,12 +179,13 @@ pub mod prelude {
         LogicEntity, LogicEntityRef, TransitionIntentToken, WorldFactoryId, WorldGeneration,
     };
     pub use crate::input::{
-        Action, ActionEdge, ButtonState, DigitalAxis2d, DuplicateMouseBinding, EditCommand,
-        FixedInput, FrameInput, FrameInputEvent, FrameText, InputCancellationReason,
-        InputCollectionError, InputControl, InputEvent, ModalKeyboard, MouseButton,
-        PhysicalKeyCode, PointerCapture, PointerCaptureStatus, PointerSample, PointerSampleError,
-        PointerScrollEvent, RelativePointerMotion, RelativePointerMotionError, RoutedKey,
-        ScrollDelta, ScrollDeltaError, ScrollUnit, TextEvent, TextInputError,
+        Action, ActionEdge, BindingConflict, BindingControls, BindingProfile, ButtonState,
+        DigitalAxis2d, DuplicateMouseBinding, EditCommand, FixedInput, FrameInput, FrameInputEvent,
+        FrameText, InputCancellationReason, InputCollectionError, InputControl, InputEvent,
+        ModalKeyboard, MouseButton, PhysicalKeyCode, PointerCapture, PointerCaptureStatus,
+        PointerSample, PointerSampleError, PointerScrollEvent, RelativePointerMotion,
+        RelativePointerMotionError, RoutedKey, ScrollDelta, ScrollDeltaError, ScrollUnit,
+        TextEvent, TextInputError,
     };
     pub use crate::motion::{
         CameraFollowTarget2d, CameraFollowTarget2dError, DigitalMovement2d, DigitalMovement2dError,
@@ -199,6 +202,7 @@ pub mod prelude {
         ScreenImageVisual, ScreenLineVisual, ScreenPolylineError, ScreenPolylineVisual,
         ScreenRectangleVisual, ScreenVisualError,
     };
+    pub use crate::sprite::{ResolvedWorldSprite, SpriteError, WorldSpriteVisual};
     pub use crate::system::{Stage, SystemRunFailure, SystemSetupError};
     #[cfg(feature = "headless-text")]
     pub use crate::text::{

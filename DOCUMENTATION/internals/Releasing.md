@@ -2,7 +2,9 @@
 
 [Documentation](../README.md) / Internals
 
-The current version is **Logic 0.3.0**, using registry **sim-engine = 0.6.0**,
+Development Logic 0.4.0-dev.1 uses a local Engine 0.7.0-dev.1. Before packaging,
+replace the path with the published Engine version and repeat affected gates.
+The last published version is **Logic 0.3.0**, using registry **sim-engine = 0.6.0**,
 pinned exactly without a path dependency. Version strings do not establish
 publication or qualification. The commands below prepare and verify a release;
 publication and tagging are separate actions on the tested commit.

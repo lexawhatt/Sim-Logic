@@ -377,6 +377,9 @@ impl<A: Action> Application<A> {
             .approve::<LineVisual>()
             .map_err(ApplicationCreationError::StandardComponent)?;
         components
+            .approve::<crate::sprite::WorldSpriteVisual>()
+            .map_err(ApplicationCreationError::StandardComponent)?;
+        components
             .approve::<ScreenRectangleVisual>()
             .map_err(ApplicationCreationError::StandardComponent)?;
         components
@@ -924,6 +927,11 @@ impl<A: Action> Application<A> {
         self
     }
 
+    /// Copies the current setup bindings for use with [`crate::input::BindingControls`].
+    pub fn binding_profile(&self) -> crate::input::BindingProfile<A> {
+        crate::input::BindingProfile(self.bindings.clone())
+    }
+
     /// Freezes the registries, prepares `initial`, and creates the shared
     /// headless runtime core.
     pub fn build_headless(
@@ -945,6 +953,25 @@ impl<A: Action> Application<A> {
         config: crate::desktop::DesktopConfig,
     ) -> Result<crate::desktop::DesktopRunReport, crate::desktop::DesktopRunError> {
         crate::desktop::run(self, initial, config)
+    }
+
+    /// Runs the stock desktop host with additional 2D presentation preparation.
+    /// Called once per eligible primary snapshot after extraction and before
+    /// GPU work. The callback may inspect canonical state, override the display
+    /// camera, add geometry or request two views. Returning an error stops the
+    /// loop before submission. Simulation and presentation remain separate.
+    #[cfg(feature = "desktop")]
+    pub fn run_desktop_with_pass(
+        self,
+        initial: WorldFactoryId,
+        config: crate::desktop::DesktopConfig,
+        prepare: impl FnMut(
+            crate::desktop::DesktopSnapshot<'_, A>,
+            &mut crate::desktop::WorldPass,
+        ) -> crate::LogicResult
+        + 'static,
+    ) -> Result<crate::desktop::DesktopRunReport, crate::desktop::DesktopRunError> {
+        crate::desktop::run_with_pass(self, initial, config, Some(Box::new(prepare)))
     }
 
     /// Runs one desktop window with the default title, size, and VSync mode

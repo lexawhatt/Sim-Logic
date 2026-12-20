@@ -4,7 +4,7 @@ Sim;Logic supplies the application loop, objects, input and update order.
 Sim;Engine draws the result. Your application owns its game rules, scientific
 models or other domain logic; rendered state is not the model itself.
 
-These guides describe the 0.3 API. It is pre-1.0: future minor releases may
+These guides include the 0.4 development API. It is pre-1.0: future minor releases may
 contain documented breaking changes.
 
 ## Start here
@@ -30,6 +30,9 @@ a desktop example to testing the same application without a window.
   buffer settings and diagnostics.
 
 ## Drawing
+
+- [World sprites and views](rendering/World-Views.md) covers atlas animation,
+  presentation cameras, mapped views and custom geometry before the HUD.
 
 - [Screen panels](rendering/Screen-HUD.md): rounded panels, frame-owned vectors,
   clips, geometric hit tests, pointer buttons and optional keyboard focus.
@@ -70,7 +73,8 @@ an editor, a general UI/asset-loading toolkit and a `Faulted` recovery schedule
 are not implemented. The topic guides describe their specific limits:
 pointer buttons have no global routing focus (OS capture is a separate explicit service), audio is not a World-owned voice service,
 and 3D accepts host-built textured meshes but supplies no model-file importer.
-Logic `0.3.0` depends on registry Engine `0.6.0`, pinned exactly.
+Published Logic `0.3.0` pins registry Engine `0.6.0`. This development branch
+requires the sibling `../Sim-Engine` checkout at `0.7.0-dev.1`.
 The guides distinguish supported paths from remaining test gaps.
 
 Headless use needs neither a window nor a GPU. Desktop examples have been

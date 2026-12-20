@@ -1,5 +1,8 @@
 //! Retained desktop images and ordered composition of CPU screen snapshots.
 
+#[path = "world_gpu.rs"]
+mod world_gpu;
+
 use std::{error::Error, fmt, mem::size_of};
 
 use sim_engine::{
@@ -24,6 +27,12 @@ use crate::{
 /// composition fails; no partially composed frame is presented.
 #[derive(Debug)]
 pub enum DesktopImageError {
+    /// Atlas batch or convex boundary was rejected before presentation.
+    WorldImage(ImageError),
+    /// Filtered World geometry could not be prepared.
+    WorldGeometry(sim_engine::SceneError),
+    /// A secondary target failed for a reason other than its storage cap.
+    ViewTarget(sim_engine::RenderTargetLifecycleError),
     /// Retained screen geometry could not be prepared.
     Geometry(super::geometry::DesktopScreenError),
     /// A published image did not resolve in the owning application's registry.
@@ -65,6 +74,9 @@ pub enum DesktopImageError {
 impl fmt::Display for DesktopImageError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::WorldImage(error)=>error.fmt(formatter),
+            Self::WorldGeometry(error)=>error.fmt(formatter),
+            Self::ViewTarget(error)=>error.fmt(formatter),
             Self::Geometry(error) => error.fmt(formatter),
             Self::TextFeatureRequired => formatter.write_str("desktop labels require the `text` feature; `headless-text` alone only extracts CPU text"),
             Self::MissingAsset { source, image } => write!(
@@ -101,6 +113,9 @@ impl fmt::Display for DesktopImageError {
 impl Error for DesktopImageError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
+            Self::WorldImage(error) => Some(error),
+            Self::WorldGeometry(error) => Some(error),
+            Self::ViewTarget(error) => Some(error),
             Self::Geometry(error) => Some(error),
             Self::Upload { error, .. } => Some(error),
             _ => None,
@@ -194,6 +209,8 @@ impl<K: Copy + Eq, V> ResourceCache<K, V> {
 }
 
 pub(super) struct DesktopImages {
+    pub(super) pass: Option<super::WorldPass>,
+    world: world_gpu::Resources,
     pub(super) surface_alpha: bool,
     pub(super) geometry: super::geometry::DesktopGeometry,
     pub(super) screen_mode: super::geometry::DesktopScreenMode,
@@ -231,12 +248,25 @@ pub(super) fn needs_managed_presentation(
     if !extracted.resolved_screen_texts().is_empty() || _images.texts.has_runs() {
         return true;
     }
-    !extracted.screen_draws().is_empty() || _images.geometry.has_runs()
+    !extracted.screen_draws().is_empty()
+        || _images.geometry.has_runs()
+        || _images.pass.is_some()
+        || !extracted.resolved_world_sprites().is_empty()
+        || _images.world.active()
 }
 
 impl DesktopImages {
+    pub(super) fn reset_world_report(&mut self) {
+        self.world.report = Default::default();
+    }
+    pub(super) fn world_report(&self) -> super::WorldPassReport {
+        self.world.report
+    }
+
     pub(super) fn new() -> Self {
         Self {
+            pass: None,
+            world: world_gpu::Resources::default(),
             surface_alpha: false,
             geometry: super::geometry::DesktopGeometry::default(),
             screen_mode: super::geometry::DesktopScreenMode::default(),
@@ -249,6 +279,8 @@ impl DesktopImages {
     }
 
     pub(super) fn clear(&mut self) {
+        self.world = world_gpu::Resources::default();
+        self.pass = None;
         self.geometry.clear();
         self.resources.clear();
         self.referenced.clear();
@@ -282,12 +314,16 @@ impl DesktopImages {
         registry: &ImageAssetRegistry,
         extracted: &ExtractedFrame,
     ) -> Result<(), DesktopImageError> {
-        for visual in extracted.resolved_screen_images() {
-            if visual.clip() == crate::screen::ScreenClip::Empty {
-                continue;
-            }
-            let source = visual.source();
-            let image = visual.image();
+        let hud = extracted
+            .resolved_screen_images()
+            .iter()
+            .filter(|v| v.clip() != crate::screen::ScreenClip::Empty)
+            .map(|v| (v.source(), v.image()));
+        let world = extracted
+            .resolved_world_sprites()
+            .iter()
+            .map(|v| (v.source(), v.visual().image()));
+        for (source, image) in hud.chain(world) {
             let asset = registry
                 .get(image)
                 .ok_or(DesktopImageError::MissingAsset { source, image })?;
@@ -453,10 +489,36 @@ fn preflight_with_target(
             })?;
     }
     let mut work = FrameWork::surface(transparent);
-    work.scene(extracted.world_scene().statistics());
+    let sprites = extracted.resolved_world_sprites();
+    if sprites.is_empty() || extracted.world_scene().command_count() != 0 {
+        work.scene(extracted.world_scene().statistics());
+    }
+    if !sprites.is_empty() {
+        let layers = extracted
+            .world_scene()
+            .commands()
+            .chunk_by(|a, b| a.layer() == b.layer())
+            .count();
+        work.passes = layers;
+    }
     if let Some(bytes) = target_bytes {
         work.image();
         work.texture_bytes = bytes;
+    }
+    for run in world_gpu::sprite_runs(sprites) {
+        let image = run[0].visual().image();
+        if !referenced.images.contains(&image) {
+            let asset = registry.get(image).ok_or(DesktopImageError::MissingAsset {
+                source: run[0].source(),
+                image,
+            })?;
+            referenced.images.push(image);
+            work.texture_bytes = work.texture_bytes.saturating_add(asset.pixels().len());
+        }
+        work.image();
+        work.vertices = work
+            .vertices
+            .saturating_add((run.len() - 1).saturating_mul(6));
     }
     for draw in draw_plan::draws(extracted, text_batching) {
         #[cfg(not(feature = "text"))]
@@ -679,7 +741,9 @@ fn compose(
     let viewport = renderer
         .logical_viewport()
         .map_err(|_| FrameComposerError::Frame(RendererFrameError::InvalidViewport))?;
+    let previous = images.resources.entries.len();
     images.prepare(renderer, registry, extracted)?;
+    let uploads = images.resources.entries.len() - previous;
     images
         .geometry
         .prepare(renderer, extracted, images.screen_mode)
@@ -689,16 +753,55 @@ fn compose(
         .texts
         .prepare(renderer, extracted, images.text_batching)?;
 
-    let mut frame = renderer.begin_frame(extracted.background(), budget)?;
-    frame.draw_scene(
-        extracted.world_scene(),
-        extracted.camera(),
-        FramePassOptions::new(0),
+    images.world.prepare(
+        renderer,
+        extracted,
+        &images.resources,
+        images.pass.as_ref(),
+        budget,
+        uploads,
     )?;
+    let result = submit(renderer, extracted, images, budget, viewport, targets);
+    if images.world.report.views != 0
+        && matches!(
+            result,
+            Err(ScreenPresentationError::Composition(
+                FrameComposerError::BudgetExceeded { .. }
+            ))
+        )
+    {
+        // Engine rejects over-budget compositions before surface acquisition.
+        // Retry the primary plan once without optional views, never the simulation.
+        images.world.omit_views();
+        return submit(renderer, extracted, images, budget, viewport, targets);
+    }
+    result
+}
+
+fn submit(
+    renderer: &mut WgpuRenderer,
+    extracted: &ExtractedFrame,
+    images: &DesktopImages,
+    budget: FrameBudget,
+    viewport: LogicalViewport,
+    targets: (Option<&RenderTarget2d>, Option<&RenderTarget2d>),
+) -> Result<FrameReport, ScreenPresentationError> {
+    let (target, destination) = targets;
+    let mut frame = renderer.begin_frame(extracted.background(), budget)?;
+    let camera = images
+        .pass
+        .as_ref()
+        .map_or_else(|| extracted.camera(), |p| p.camera);
+    images
+        .world
+        .draw(&mut frame, extracted, &images.resources, camera, None)?;
     if let Some(target) = target {
         // Engine targets already contain premultiplied color. Alpha composition
         // reveals the underlying World through a transparent 3D background.
         frame.draw_render_target(target, BlendMode::Alpha, 1.0, FramePassOptions::new(0))?;
+    }
+    if let Some(pass) = images.pass.as_ref() {
+        images.world.finish(&mut frame, pass)?;
     }
     #[cfg(feature = "text")]
     let mut text_batch = 0;

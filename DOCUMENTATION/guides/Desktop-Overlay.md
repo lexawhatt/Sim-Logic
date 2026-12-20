@@ -3,7 +3,7 @@
 [Documentation](../README.md) / Application guides
 
 The 0.3 host can create one transparent, undecorated window and
-switch the whole window between Display and Menu interaction. It uses registry
+switch the whole window between Display and Menu interaction. Published Logic 0.3 uses registry
 Engine 0.6.0 for alpha composition. Ordinary desktop configurations stay opaque.
 This API requires Logic 0.3 or later.
 

@@ -3,6 +3,18 @@
 User-visible changes to Sim;Logic. This project is pre-1.0; minor releases may
 contain documented breaking changes.
 
+## 0.4.0-dev.1 - Unreleased
+
+- Added ordered fixed input, the last presented camera on mouse edges and
+  optional profile replacement with exclusive button capture.
+- Added interpolated World atlas sprites and a desktop preparation callback
+  for a presentation camera, extra geometry and up to two filtered 2D views.
+  See [World views](DOCUMENTATION/rendering/World-Views.md).
+- This branch requires the sibling Sim-Engine 0.7.0-dev.1 working source.
+  Direct Engine users must resolve that same checkout. Handle new World
+  sprite extraction, desktop image preparation and callback error variants
+  in exhaustive matches.
+
 ## 0.3.0 - 2026-12-10
 
 Uses published Sim;Engine 0.6.0. Adds opt-in transparent desktop surfaces and

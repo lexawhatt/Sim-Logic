@@ -6,6 +6,13 @@
 //! keyboard events and repeated presses are ignored; returning to the window
 //! requires a fresh physical press before a key becomes held again.
 
+#[path = "desktop/world_pass.rs"]
+mod world_pass;
+pub use world_pass::{
+    DesktopSnapshot, ImageVertex2d, LogicalViewportRegion, Scene, ViewError, WorldPass,
+    WorldPassReport,
+};
+
 #[path = "desktop/budget_recovery.rs"]
 mod budget_recovery;
 #[path = "desktop/capture.rs"]
@@ -358,6 +365,10 @@ pub enum DesktopExitReason {
 /// Frame counts and final detailed reports retained after a successful exit.
 #[derive(Debug, Default)]
 pub struct DesktopRunReport {
+    world_pass: WorldPassReport,
+    image_uploads: u64,
+    omitted_views: u64,
+    extra_views: u64,
     surface_alpha: Option<DesktopSurfaceAlpha>,
     overlay: OverlayWindowState,
     logic_frames: u64,
@@ -398,6 +409,23 @@ pub struct DesktopSurfaceAlpha {
 }
 
 impl DesktopRunReport {
+    /// Number of immutable image uploads across completed compositions.
+    pub const fn image_uploads(&self) -> u64 {
+        self.image_uploads
+    }
+    /// Secondary views included across completed compositions.
+    pub const fn additional_views(&self) -> u64 {
+        self.extra_views
+    }
+    /// Secondary views omitted due to a budget across completed compositions.
+    pub const fn omitted_views(&self) -> u64 {
+        self.omitted_views
+    }
+    /// Work for the last completed desktop composition.
+    pub const fn world_pass(&self) -> WorldPassReport {
+        self.world_pass
+    }
+
     /// Returns the most recent native alpha diagnostics after initialization/resize/recovery.
     pub const fn surface_alpha(&self) -> Option<DesktopSurfaceAlpha> {
         self.surface_alpha
@@ -537,6 +565,8 @@ impl DesktopRunReport {
 /// Fatal reason the one-window desktop loop stopped.
 #[derive(Debug)]
 pub enum DesktopRunError {
+    /// The application rejected preparation before any view was submitted.
+    WorldPass(Box<dyn Error>),
     /// Required overlay capability or explicit output failed; no ordinary-window fallback.
     Overlay(OverlayFailure),
     /// External control channel could not be attached to this host.
@@ -635,6 +665,7 @@ pub enum DesktopRunError {
 impl fmt::Display for DesktopRunError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::WorldPass(error) => write!(formatter, "World pass preparation failed: {error}"),
             Self::Overlay(error) => write!(formatter, "{error}"),
             Self::ExternalCommands(error) => write!(formatter, "{error}"),
             Self::LayeredConfiguration(error) => {
@@ -697,6 +728,7 @@ impl fmt::Display for DesktopRunError {
 impl Error for DesktopRunError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
+            Self::WorldPass(error) => Some(error.as_ref()),
             Self::Overlay(error) => Some(error),
             Self::ExternalCommands(error) => Some(error),
             Self::LayeredConfiguration(error) => Some(error),
@@ -730,6 +762,15 @@ pub(crate) fn run<A: Action>(
     application: Application<A>,
     initial: WorldFactoryId,
     config: DesktopConfig,
+) -> Result<DesktopRunReport, DesktopRunError> {
+    run_with_pass(application, initial, config, None)
+}
+
+pub(crate) fn run_with_pass<A: Action>(
+    application: Application<A>,
+    initial: WorldFactoryId,
+    config: DesktopConfig,
+    prepare: Option<world_pass::Prepare<A>>,
 ) -> Result<DesktopRunReport, DesktopRunError> {
     let input_event_limit = application.config.input_event_limit();
     let frame_budget = frame_budget(application.config.render().frame_limits());
@@ -775,6 +816,7 @@ pub(crate) fn run<A: Action>(
         frame_budget,
         three_d_limits,
     );
+    desktop.prepare = prepare;
     event_loop
         .run_app(&mut desktop)
         .map_err(DesktopRunError::EventLoop)?;
@@ -790,6 +832,7 @@ pub(crate) fn run<A: Action>(
 }
 
 struct DesktopHost<A: Action> {
+    prepare: Option<world_pass::Prepare<A>>,
     runner: HeadlessRunner<A>,
     config: DesktopConfig,
     input_event_limit: usize,
@@ -815,6 +858,7 @@ struct DesktopHost<A: Action> {
     capture: DesktopCapture,
     window_occluded: bool,
     surface_waiting: bool,
+    last_presented: Option<(crate::identity::WorldGeneration, sim_engine::Camera2d)>,
     last_frame: Instant,
     report: DesktopRunReport,
     fatal: Option<DesktopRunError>,
@@ -833,6 +877,7 @@ impl<A: Action> DesktopHost<A> {
         images.text_batching = config.text_batching;
         images.surface_alpha = config.surface_alpha == RendererSurfaceAlpha::Transparent;
         Self {
+            prepare: None,
             runner,
             config,
             input_event_limit,
@@ -858,6 +903,7 @@ impl<A: Action> DesktopHost<A> {
             capture: DesktopCapture::new(),
             window_occluded: false,
             surface_waiting: false,
+            last_presented: None,
             last_frame: Instant::now(),
             report: DesktopRunReport::default(),
             fatal: None,
@@ -1203,11 +1249,12 @@ impl<A: Action> DesktopHost<A> {
         let now = Instant::now();
         let elapsed = now.saturating_duration_since(self.last_frame);
         self.last_frame = now;
-        let outcome = advance_shared_core(
-            &mut self.runner,
-            FrameRequest::new(elapsed, &self.pending_events, viewport)
-                .with_text(&self.pending_text),
-        );
+        let mut request = FrameRequest::new(elapsed, &self.pending_events, viewport)
+            .with_text(&self.pending_text);
+        if let Some((world, camera)) = self.last_presented {
+            request = request.with_presented_camera(world, camera);
+        }
+        let outcome = advance_shared_core(&mut self.runner, request);
         self.pending_events.clear();
         self.pending_text.clear();
         self.synchronize_text_input();
@@ -1317,6 +1364,32 @@ impl<A: Action> DesktopHost<A> {
             self.stop(event_loop, DesktopRunError::RuntimeInvariant);
             return;
         };
+        if let Some(prepare) = &mut self.prepare {
+            let mut pass = match WorldPass::new(extracted, viewport) {
+                Ok(pass) => pass,
+                Err(error) => {
+                    self.stop(event_loop, DesktopRunError::WorldPass(Box::new(error)));
+                    return;
+                }
+            };
+            let snapshot = DesktopSnapshot {
+                runner: &self.runner,
+                frame: extracted,
+                viewport,
+                physical_size: renderer.size(),
+                scale_factor: renderer.scale_factor(),
+            };
+            if let Err(error) = prepare(snapshot, &mut pass) {
+                self.stop(event_loop, DesktopRunError::WorldPass(error));
+                return;
+            }
+            self.images.pass = Some(pass);
+        }
+        let presented_camera = self
+            .images
+            .pass
+            .as_ref()
+            .map_or_else(|| extracted.camera(), |pass| pass.camera);
         self.report.last_layered_frame = None;
         self.report.last_three_d_frame = None;
         self.report.last_three_d_updates = None;
@@ -1446,6 +1519,7 @@ impl<A: Action> DesktopHost<A> {
                 Err(error) => Err(error),
             }
         } else if !images::needs_managed_presentation(extracted, &self.images) {
+            self.images.reset_world_report();
             present_extracted(renderer, extracted, self.frame_budget)
                 .map_err(ScreenPresentationError::Composition)
         } else {
@@ -1514,6 +1588,17 @@ impl<A: Action> DesktopHost<A> {
         };
         match presentation {
             Ok(render_report) => {
+                let work = self.images.world_report();
+                self.report.world_pass = work;
+                self.report.image_uploads = self
+                    .report
+                    .image_uploads
+                    .saturating_add(work.texture_uploads as u64);
+                self.report.extra_views = self.report.extra_views.saturating_add(work.views as u64);
+                self.report.omitted_views = self
+                    .report
+                    .omitted_views
+                    .saturating_add(work.omitted_views as u64);
                 self.report.last_screen_updates = Some(self.images.geometry.updates);
                 #[cfg(feature = "text")]
                 {
@@ -1529,6 +1614,7 @@ impl<A: Action> DesktopHost<A> {
                 self.report.last_render_frame = Some(render_report);
                 match render_report.status() {
                     RenderStatus::Drawn => {
+                        self.last_presented = Some((active_generation, presented_camera));
                         if self.report.last_layered_frame.is_some() {
                             self.runner
                                 .with_layered_feedback(|feedback| feedback.presented());
