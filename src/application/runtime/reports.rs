@@ -18,6 +18,7 @@ use crate::{
 
 /// Immutable inputs for one shared core application frame.
 pub struct FrameRequest<'a> {
+    presented: Option<(WorldGeneration, sim_engine::Camera2d)>,
     elapsed: Duration,
     events: &'a [InputEvent],
     viewport: LogicalViewport,
@@ -33,11 +34,30 @@ impl<'a> FrameRequest<'a> {
         viewport: LogicalViewport,
     ) -> Self {
         Self {
+            presented: None,
             elapsed,
             events,
             viewport,
             text: &[],
         }
+    }
+
+    /// Associates mouse edges with the last primary camera actually displayed.
+    /// A stale World generation is ignored. Omit this after a clear or before
+    /// first presentation. A skipped submission does not replace the camera.
+    pub const fn with_presented_camera(
+        mut self,
+        world: WorldGeneration,
+        camera: sim_engine::Camera2d,
+    ) -> Self {
+        self.presented = Some((world, camera));
+        self
+    }
+
+    pub(super) fn camera_for(&self, world: WorldGeneration) -> Option<sim_engine::Camera2d> {
+        self.presented
+            .filter(|(id, _)| *id == world)
+            .map(|(_, camera)| camera)
     }
 
     /// Adds ordered semantic text input. Validation is atomic with the frame.

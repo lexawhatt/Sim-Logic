@@ -198,6 +198,7 @@ impl ResolvedCircle {
 /// [`ExtractedFrame::world_generation`] with the active World immediately
 /// before submission so a retired generation is never rendered.
 pub struct ExtractedFrame {
+    alpha: f32,
     world_generation: WorldGeneration,
     background: Color,
     camera: Camera2d,
@@ -205,6 +206,7 @@ pub struct ExtractedFrame {
 }
 
 struct ExtractionBuffer {
+    sprites: Vec<crate::sprite::ResolvedWorldSprite>,
     resolved_circles: Vec<ResolvedCircle>,
     resolved_rectangles: Vec<ResolvedRectangle>,
     resolved_lines: Vec<ResolvedLine>,
@@ -219,6 +221,7 @@ struct ExtractionBuffer {
 
 #[derive(Debug, Clone, Copy)]
 struct ExtractedMetadata {
+    alpha: f32,
     world_generation: WorldGeneration,
     background: Color,
     camera: Camera2d,
@@ -240,6 +243,15 @@ pub(crate) struct ExtractionBuffers {
 }
 
 impl ExtractedFrame {
+    /// The exact interpolation fraction used for this published snapshot.
+    pub const fn interpolation_alpha(&self) -> f32 {
+        self.alpha
+    }
+    /// Enabled sprites in layer, sprite order and stable identity order.
+    pub fn resolved_world_sprites(&self) -> &[crate::sprite::ResolvedWorldSprite] {
+        &self.storage.sprites
+    }
+
     /// CPU screen work for this snapshot, independent of native GPU preparation.
     /// Complete-frame publication uses two alternating buffers; each warms its
     /// own exact-value cache. World geometry/interpolation are not cached here.
@@ -387,6 +399,7 @@ impl ExtractionBuffer {
         let world_scene = Scene::with_budget(Color::BLACK, limits.world_scene_budget())
             .map_err(ExtractionError::Scene)?;
         Ok(Self {
+            sprites: Vec::new(),
             resolved_circles: Vec::new(),
             resolved_rectangles: Vec::new(),
             resolved_lines: Vec::new(),
@@ -400,6 +413,7 @@ impl ExtractionBuffer {
 impl ExtractedMetadata {
     fn with_storage(self, storage: ExtractionBuffer) -> ExtractedFrame {
         ExtractedFrame {
+            alpha: self.alpha,
             world_generation: self.world_generation,
             background: self.background,
             camera: self.camera,
@@ -479,6 +493,58 @@ impl ExtractionBuffers {
         self.stage(parameters, cameras, circles, rectangles, lines, [])
     }
 
+    pub(crate) fn stage_sprites<'a>(
+        &mut self,
+        limit: usize,
+        images: &crate::assets::ImageAssetRegistry,
+        sources: impl Iterator<
+            Item = (
+                LogicEntity,
+                &'a Transform2d,
+                &'a crate::sprite::WorldSpriteVisual,
+            ),
+        >,
+    ) -> Result<(), ExtractionError> {
+        let metadata = self
+            .staged
+            .take()
+            .ok_or(ExtractionError::MissingStagedFrame)?;
+        let sprites = &mut self
+            .spare
+            .as_mut()
+            .ok_or(ExtractionError::MissingStagedFrame)?
+            .sprites;
+        for (entity, transform, visual) in sources {
+            if sprites.len() == limit {
+                return Err(ExtractionError::SpriteLimitExceeded { limit });
+            }
+            let image = visual.image();
+            if images.get(image).is_none() {
+                return Err(ExtractionError::UnregisteredImageAsset { entity, image });
+            }
+            let position = transform
+                .previous_translation()
+                .lerp(transform.translation(), metadata.alpha);
+            if !position.is_finite() {
+                return Err(ExtractionError::InvalidInterpolatedTranslation { entity });
+            }
+            sprites
+                .try_reserve(1)
+                .map_err(|_| ExtractionError::AllocationFailed {
+                    requested_bytes: size_of::<crate::sprite::ResolvedWorldSprite>(),
+                })?;
+            sprites.push(crate::sprite::ResolvedWorldSprite {
+                source: entity,
+                position,
+                visual: *visual,
+            });
+        }
+        sprites
+            .sort_unstable_by_key(|s| (s.visual.layer(), s.visual.order(), s.source.stable_bits()));
+        self.staged = Some(metadata);
+        Ok(())
+    }
+
     pub(crate) fn stage_three_d(
         &mut self,
         generation: WorldGeneration,
@@ -527,6 +593,11 @@ impl ExtractionBuffers {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ExtractionError {
+    /// Too many enabled World sprites to publish the complete snapshot.
+    SpriteLimitExceeded {
+        /// Frozen placement cap.
+        limit: usize,
+    },
     /// A screen line/circle/path source count exceeded its explicit per-kind limit.
     ScreenPrimitiveLimitExceeded {
         /// First source that exceeded the limit.
@@ -683,6 +754,9 @@ pub enum ExtractionError {
 impl fmt::Display for ExtractionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::SpriteLimitExceeded { limit } => {
+                write!(formatter, "World sprite limit {limit} exceeded")
+            }
             Self::MissingStagedFrame => formatter.write_str("no staged CPU frame is available"),
             Self::ThreeD(error) => write!(formatter, "3D extraction failed: {error}"),
             Self::MissingActiveCamera => formatter.write_str("active World has no 2D camera"),
@@ -773,7 +847,7 @@ impl fmt::Display for ExtractionError {
             ),
             Self::UnregisteredImageAsset { entity, image } => write!(
                 formatter,
-                "screen image entity {entity:?} references unregistered image {image:?}"
+                "image entity {entity:?} references unregistered image {image:?}"
             ),
             Self::InvalidScreenImage { entity, error } => write!(
                 formatter,
@@ -943,6 +1017,7 @@ fn extract_frame_into(
         Some(limits.world_scene_budget()),
         "an extraction buffer cannot cross a frozen render-limit boundary"
     );
+    storage.sprites.clear();
     storage.resolved_circles.clear();
     storage.resolved_rectangles.clear();
     storage.resolved_lines.clear();
@@ -1159,6 +1234,7 @@ fn extract_frame_into(
         .extract(world_generation, limits, screen_rectangles)?;
 
     Ok(ExtractedMetadata {
+        alpha,
         world_generation,
         background,
         camera,

@@ -54,6 +54,15 @@ type RectangleExtractionQuery = QueryState<
     ),
     (Allow<Disabled>, Without<Disabled>),
 >;
+type SpriteQuery = QueryState<
+    (
+        Entity,
+        &'static ManagedEntity,
+        &'static Transform2d,
+        &'static crate::sprite::WorldSpriteVisual,
+    ),
+    (Allow<Disabled>, Without<Disabled>),
+>;
 type LineExtractionQuery = QueryState<
     (
         Entity,
@@ -139,6 +148,7 @@ pub(super) struct ExtractionQueries {
     cameras: CameraExtractionQuery,
     circles: CircleExtractionQuery,
     rectangles: RectangleExtractionQuery,
+    sprites: SpriteQuery,
     lines: LineExtractionQuery,
     screen_rectangles: ScreenRectangleExtractionQuery,
     screen_lines: ScreenLineExtractionQuery,
@@ -157,6 +167,7 @@ impl ExtractionQueries {
             cameras: world.query_filtered(),
             circles: world.query_filtered(),
             rectangles: world.query_filtered(),
+            sprites: world.query_filtered(),
             lines: world.query_filtered(),
             screen_rectangles: world.query_filtered(),
             screen_lines: world.query_filtered(),
@@ -363,6 +374,15 @@ pub(super) fn stage_runtime_world(
         rectangles,
         lines,
         screen_sources,
+    )?;
+    extraction.stage_sprites(
+        limits.max_world_sprites(),
+        images,
+        runtime
+            .extraction_queries
+            .sprites
+            .iter(&runtime.world)
+            .map(|(raw, entity, t, v)| (entity.handle(raw), t, v)),
     )?;
     let view = runtime.world.get_resource::<View3d>().copied();
     let cuboids = runtime

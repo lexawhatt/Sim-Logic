@@ -63,6 +63,44 @@ a refreshed `InputEvent::pointer_moved` sample explicitly.
 The [public pointer tests](../../tests/pointer_input/runtime.rs) exercise event
 order, delayed fixed delivery, pause, and World replacement without a window.
 
+## Delayed input and aim
+
+`FixedInput::edges()` iterates presses and releases across all actions in
+collection order. Frames with no tick accumulate edges up to the existing
+input limit. Every system in the first consuming tick sees the same sequence.
+Later catch-up ticks see no repeats. Skip firing on `edge.is_cancelled()` while
+still clearing any ongoing charge or drag. Paused presses do not replay.
+
+Use `edge.pointer()` together with `edge.presented_camera()` to project a click
+after the camera has moved or teleported. Both are optional. When available,
+`pointer.world_position(camera)?` uses the event's logical viewport. The desktop
+host records the last successfully drawn primary camera, including an editor
+override. A skipped submission does not replace it. There is no implicit camera
+before first presentation, for a stale World, or for a button without a sample.
+Custom hosts can call `FrameRequest::with_presented_camera(generation, camera)`.
+For clicks inside an additional view the application selects the view and maps
+its own UVs. See the [ordered input tests](../../tests/fixed_presentation.rs).
+
+## Runtime bindings
+
+Copy `application.binding_profile()` after setup and register it alongside
+`BindingControls::<ActionId>::default()` as Application Resources. Keep your
+saved profile separate if the user may cancel an edit. In a settings System,
+call `begin_capture()`, then read `captured()` on a later frame. The first fresh
+keyboard or mouse press is recorded, including unbound controls. Further button
+actions stay suppressed until `cancel_capture()` or `apply(profile)`. Focus loss
+cancels capture. Raw text, scroll, motion and profile persistence stay with the host.
+
+`BindingProfile::assign` rejects a conflict and reports the existing action.
+To displace it deliberately, call `remove(control)` first. Apply a complete
+validated profile at once. The last request takes effect at the start of the
+next accepted frame. Entering capture or replacing a profile discards pending
+fixed edges and cancels all held actions under the old mapping with
+`BindingsChanged`. A button already down stays suppressed until released.
+Synthetic releases count against the same input limit. A rejected frame
+does not commit a new profile or advance the capture state. See the
+[settings example in the public tests](../../tests/runtime_bindings.rs).
+
 ## Wheel scrolling
 
 Wheel events need no action binding. Submit

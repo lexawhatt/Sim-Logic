@@ -177,6 +177,7 @@ pub struct RenderLimits {
     max_screen_circles: usize,
     max_screen_polylines: usize,
     max_screen_polyline_points: usize,
+    max_world_sprites: usize,
     max_screen_images: usize,
     #[cfg(feature = "headless-text")]
     max_screen_texts: usize,
@@ -212,6 +213,7 @@ impl RenderLimits {
             max_screen_circles: 256,
             max_screen_polylines: 256,
             max_screen_polyline_points: 65_536,
+            max_world_sprites: 0,
             max_screen_images: 0,
             #[cfg(feature = "headless-text")]
             max_screen_texts: 0,
@@ -224,6 +226,16 @@ impl RenderLimits {
             frame_limits,
             three_d: ThreeDRenderLimits::new(0, 0, 0),
         }
+    }
+
+    /// Maximum enabled atlas placements per World snapshot. Defaults to zero.
+    pub const fn max_world_sprites(self) -> usize {
+        self.max_world_sprites
+    }
+    /// Sets the World sprite limit independently of screen placements.
+    pub const fn with_max_world_sprites(mut self, count: usize) -> Self {
+        self.max_world_sprites = count;
+        self
     }
 
     /// Whether exact validated screen snapshots/sub-runs may be reused on CPU.

@@ -37,6 +37,7 @@ examples cover individual features or combine them into a small game:
 | `screen_hud` | A screen-fixed status panel that keeps updating during pause. |
 | `click_to_place` | Placing bounded objects from click-time pointer coordinates. |
 | `input_cancellation` | Headless inspection of physical controls and cancelled releases; run with `--no-default-features`. |
+| `world_views` | Development branch only. [Atlas sprites, additional cameras and an editor view](rendering/World-Views.md). |
 | `external_commands` | Bounded worker-to-FrameUpdate commands, pause and World ownership; run with `--no-default-features`. |
 | [desktop_overlay](guides/Desktop-Overlay.md) | Transparent KWin/Wayland window, Display/Menu input and external activation; requires rules and `--features text`. |
 | `ui_buttons` | Buttons, text labels, pause, disabled targets, background clicks and two-way World replacement; add `--features text`. |
@@ -50,7 +51,7 @@ Run any of them with `cargo run --release --example <name>`.
 
 ## A complete headless program
 
-For a separate Cargo project, add this dependency:
+For the published 0.3 API in a separate Cargo project, add this dependency:
 
 ```toml
 [dependencies]

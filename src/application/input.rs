@@ -1,5 +1,9 @@
 //! Typed, platform-independent keyboard and pointer input.
 
+#[path = "input/bindings.rs"]
+mod bindings;
+pub use bindings::{BindingConflict, BindingControls, BindingProfile};
+
 #[path = "input/control.rs"]
 mod control;
 use control::cancelled_controls;
@@ -443,6 +447,17 @@ impl fmt::Display for InputCollectionError {
 
 impl Error for InputCollectionError {}
 
+// Camera constructors validate all floats. Equal cameras always hash alike,
+// including signed zero. The transition token already distinguishes occurrences.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PresentedCamera(sim_engine::Camera2d);
+impl Eq for PresentedCamera {}
+impl Hash for PresentedCamera {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.zoom().to_bits().hash(state);
+    }
+}
+
 /// One logical action edge and its causal transition token.
 ///
 /// An edge belongs to one physical occurrence. Different keys or mouse buttons
@@ -455,6 +470,7 @@ pub struct ActionEdge<A: Action> {
     state: ButtonState,
     intent: TransitionIntentToken,
     pointer: Option<PointerSample>,
+    presented: Option<PresentedCamera>,
     control: InputControl,
     cancellation: Option<InputCancellationReason>,
     ordinal: usize,
@@ -489,6 +505,14 @@ impl<A: Action> ActionEdge<A> {
     pub const fn pointer(self) -> Option<PointerSample> {
         self.pointer
     }
+    /// Last successfully presented primary camera supplied by the host when
+    /// this mouse sample was collected. Absent before first present, for a
+    /// different World, without a sample, or when the host omitted the camera.
+    /// Use with [`PointerSample::world_position`] even after delayed delivery.
+    pub fn presented_camera(self) -> Option<sim_engine::Camera2d> {
+        self.presented.map(|view| view.0)
+    }
+
     /// Returns the logical action associated with this occurrence.
     pub const fn action(self) -> A {
         self.action
@@ -826,6 +850,13 @@ impl<A: Action> FixedInput<'_, A> {
         self.digital_axis(axis).normalized()
     }
 
+    /// All retained presses and releases in collection order across actions
+    /// and frames. Every system sees the same slice on the first consuming tick.
+    /// Later catch-up ticks see no repeats. Includes synthetic cancellations.
+    pub fn edges(&self) -> impl ExactSizeIterator<Item = ActionEdge<A>> + '_ {
+        self.state.edges.iter().copied()
+    }
+
     /// Iterates over every queued press occurrence for `action` in event order.
     pub fn pressed(&self, action: A) -> impl Iterator<Item = ActionEdge<A>> + '_ {
         self.state.pressed(action)
@@ -847,6 +878,7 @@ pub(crate) struct InputCollectionReport {
 
 #[derive(Clone, Copy)]
 struct EdgeDelivery {
+    presented: Option<PresentedCamera>,
     paused: bool,
     application: ApplicationId,
     origin: WorldGeneration,
@@ -857,6 +889,7 @@ struct EdgeDelivery {
 #[derive(Debug)]
 pub(crate) struct InputState<A: Action> {
     bindings: ActionBindings<A>,
+    routing: bindings::Routing,
     event_limit: usize,
     held_keys: [bool; SUPPORTED_PHYSICAL_KEY_COUNT],
     held_mouse: [bool; ALL_MOUSE_BUTTONS.len()],
@@ -899,6 +932,7 @@ impl<A: Action> InputState<A> {
 
         Ok(Self {
             bindings,
+            routing: bindings::Routing::default(),
             event_limit,
             held_keys: [false; SUPPORTED_PHYSICAL_KEY_COUNT],
             held_mouse: [false; ALL_MOUSE_BUTTONS.len()],
@@ -913,6 +947,7 @@ impl<A: Action> InputState<A> {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn collect_frame(
         &mut self,
         events: &[InputEvent],
@@ -921,6 +956,21 @@ impl<A: Action> InputState<A> {
         origin: WorldGeneration,
         frame: u64,
     ) -> Result<InputCollectionReport, InputCollectionError> {
+        self.collect_routed(events, paused, (application, origin, frame), None, None)
+    }
+
+    pub(crate) fn collect_routed(
+        &mut self,
+        events: &[InputEvent],
+        paused: bool,
+        identity: (ApplicationId, WorldGeneration, u64),
+        camera: Option<sim_engine::Camera2d>,
+        controls: Option<&BindingControls<A>>,
+    ) -> Result<InputCollectionReport, InputCollectionError> {
+        let (application, origin, frame) = identity;
+        let capturing = controls.is_some_and(BindingControls::is_capturing);
+        let replacement = controls.and_then(|c| c.pending.as_ref());
+        let reset = replacement.is_some() || (capturing && !self.routing.capturing);
         if events.len() > self.event_limit {
             return Err(InputCollectionError::EventLimitExceeded {
                 limit: self.event_limit,
@@ -930,7 +980,10 @@ impl<A: Action> InputState<A> {
 
         let (relative_motion, focus_lost) =
             motion::frame_motion(events).map_err(InputCollectionError::RelativeMotion)?;
-        let report = self.preflight_frame(events, paused)?;
+        let next_bindings = replacement.map_or(&self.bindings, |profile| &profile.0);
+        let mut route = self.routing;
+        route.begin(capturing, reset);
+        let report = self.preflight_routed(events, paused, next_bindings, route, reset)?;
         let logical_edge_count = u64::try_from(report.logical_edges)
             .map_err(|_| InputCollectionError::OccurrenceIdentityExhausted)?;
         if self
@@ -948,6 +1001,7 @@ impl<A: Action> InputState<A> {
             .iter()
             .any(|event| matches!(event, InputEvent::FocusLost));
         let mut delivery = EdgeDelivery {
+            presented: camera.map(PresentedCamera),
             paused,
             application,
             origin,
@@ -955,7 +1009,21 @@ impl<A: Action> InputState<A> {
             ordinal: 0,
         };
 
+        if reset {
+            self.fixed_edges.clear();
+            let reason = InputCancellationReason::BindingsChanged;
+            for control in cancelled_controls(reason) {
+                self.record_edge(control, ButtonState::Released, Some(reason), delivery);
+            }
+        }
+        if let Some(profile) = replacement {
+            self.bindings = profile.0.clone();
+        }
+        self.routing = route;
         for (ordinal, event) in events.iter().enumerate() {
+            if !self.routing.deliver(*event) {
+                continue;
+            }
             delivery.ordinal = ordinal;
             match *event {
                 InputEvent::Key { key, state } => {
@@ -990,10 +1058,31 @@ impl<A: Action> InputState<A> {
         Ok(report)
     }
 
+    pub(crate) fn acknowledge_bindings(&self, controls: &mut BindingControls<A>) {
+        controls.pending = None;
+        if self.focus_lost {
+            controls.cancel_capture();
+        } else if controls.captured.is_none() {
+            controls.captured = self.routing.captured;
+        }
+    }
+
+    #[cfg(test)]
     fn preflight_frame(
         &self,
         events: &[InputEvent],
         paused: bool,
+    ) -> Result<InputCollectionReport, InputCollectionError> {
+        self.preflight_routed(events, paused, &self.bindings, self.routing, false)
+    }
+
+    fn preflight_routed(
+        &self,
+        events: &[InputEvent],
+        paused: bool,
+        bindings: &ActionBindings<A>,
+        mut route: bindings::Routing,
+        reset: bool,
     ) -> Result<InputCollectionReport, InputCollectionError> {
         let mut held_keys = self.held_keys;
         let mut held_mouse = self.held_mouse;
@@ -1004,11 +1093,23 @@ impl<A: Action> InputState<A> {
             unmapped_events: 0,
         };
 
+        if reset {
+            report.logical_edges = held_keys
+                .iter()
+                .chain(&held_mouse)
+                .filter(|held| **held)
+                .count();
+            held_keys.fill(false);
+            held_mouse.fill(false);
+        }
         for event in events {
+            if !route.deliver(*event) {
+                continue;
+            }
             match *event {
                 InputEvent::Key { key, state } => {
                     preflight_button(
-                        self.bindings.action_for(key),
+                        bindings.action_for(key),
                         &mut held_keys[physical_key_index(key)],
                         state,
                         &mut report,
@@ -1016,7 +1117,7 @@ impl<A: Action> InputState<A> {
                 }
                 InputEvent::MouseButton { button, state } => {
                     preflight_button(
-                        self.bindings.mouse_action_for(button),
+                        bindings.mouse_action_for(button),
                         &mut held_mouse[mouse_button_index(button)],
                         state,
                         &mut report,
@@ -1038,7 +1139,7 @@ impl<A: Action> InputState<A> {
                                 &mut held_mouse[mouse_button_index(button)]
                             }
                         };
-                        if self.bindings.control_action_for(control).is_some()
+                        if bindings.control_action_for(control).is_some()
                             && change_button(held, ButtonState::Released)
                         {
                             report.logical_edges += 1;
@@ -1055,7 +1156,9 @@ impl<A: Action> InputState<A> {
             });
         }
 
-        if !paused && report.logical_edges > self.event_limit.saturating_sub(self.fixed_edges.len())
+        if !reset
+            && !paused
+            && report.logical_edges > self.event_limit.saturating_sub(self.fixed_edges.len())
         {
             return Err(InputCollectionError::RetainedFixedEdgeLimitExceeded {
                 limit: self.event_limit,
@@ -1168,6 +1271,7 @@ impl<A: Action> InputState<A> {
         // occurrence space, including every pointer-leave or focus-loss release.
         self.next_occurrence += 1;
         let edge = ActionEdge {
+            presented: pointer.and(delivery.presented),
             action,
             state,
             pointer,
