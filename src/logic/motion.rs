@@ -317,7 +317,10 @@ pub(crate) fn integrate_linear_velocity2d(
 ) -> Result<(), VisualValueError> {
     let delta_seconds = time.seconds_f32();
     for (velocity, mut transform) in &mut moving {
-        transform.translate_by(velocity.velocity * delta_seconds)?;
+        let delta = velocity.velocity * delta_seconds;
+        if delta != Vec2::ZERO {
+            transform.translate_by(delta)?;
+        }
     }
     Ok(())
 }
@@ -332,7 +335,9 @@ pub(crate) fn integrate_linear_acceleration2d(
             continue;
         }
         let next = velocity.velocity + acceleration.acceleration * delta_seconds;
-        velocity.set_velocity(next)?;
+        if velocity.velocity != next {
+            velocity.set_velocity(next)?;
+        }
     }
     Ok(())
 }
@@ -385,6 +390,9 @@ pub(crate) fn follow_camera_target2d(
     } else {
         translation + target.camera_offset
     };
+    if camera.center() == center {
+        return Ok(());
+    }
     camera
         .set_center(center)
         .map_err(CameraFollow2dSystemError::InvalidCenter)
@@ -412,7 +420,10 @@ pub(crate) fn integrate_digital_movement2d<A: Action>(
         if direction == Vec2::ZERO {
             continue;
         }
-        transform.translate_by(direction * (movement.speed * delta_seconds))?;
+        let delta = direction * (movement.speed * delta_seconds);
+        if delta != Vec2::ZERO {
+            transform.translate_by(delta)?;
+        }
     }
     Ok(())
 }

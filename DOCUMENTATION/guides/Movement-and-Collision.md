@@ -2,6 +2,11 @@
 
 [Documentation](../README.md) / Guides
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults.
+For a window, keep defaults and run `cargo run --locked --example rectangle_room`.
+Walk into a wall with WASD, then slide along it. Removing a collider changes
+the overlap test even if the wall still looks solid.
+
 These are opt-in helpers, not a physics engine. Components hold configuration;
 registered fixed-update Systems do the work. The
 [getting-started program](../Getting-Started.md) gives a complete movement setup.
@@ -19,12 +24,26 @@ and returns zero when idle. Neither method consumes press/release edges.
 
 For ordinary constant-speed World movement:
 
-```rust,ignore
-let movement = DigitalMovement2d::new(MOVEMENT, 8.0)?;
-world.spawn((Player, movement, player_visual))?;
-// During application setup:
-app.bind_wasd_and_arrows(MOVEMENT)?;
-app.add_digital_movement2d_system();
+```rust
+use sim_logic::prelude::*;
+
+fn main() -> LogicResult {
+    let mut app = Application::<u8>::new(AppConfig::default())?;
+    let axis = DigitalAxis2d::new(0, 1, 2, 3);
+    let movement = DigitalMovement2d::new(axis, 8.0)?;
+    let camera = ActiveCamera2d::centered(12.0)?;
+    let player = CircleVisual::new(1.0, Color::WHITE)?;
+    let start = app.register_world("player", move |world| {
+        world.spawn(camera)?;
+        world.spawn((movement, player))?;
+        Ok(())
+    })?;
+    app.bind_wasd_and_arrows(axis)?;
+    app.add_digital_movement2d_system();
+    let runner = app.build_headless(start)?;
+    assert_eq!(runner.components::<Transform2d>().count(), 1);
+    Ok(())
+}
 ```
 
 Speed is in world units per second, not pixels per frame. The standard System
@@ -36,12 +55,25 @@ it twice applies movement twice. It supplies no collision response or facing.
 `LinearVelocity2d` stores world units per second. `LinearAcceleration2d` stores
 world units per second squared, not force. Both require their explicit adapters:
 
-```rust,ignore
-let acceleration = LinearAcceleration2d::new(Vec2::new(0.0, -9.81))?;
-world.spawn((FallingBody, acceleration, body_visual))?;
-// During application setup, in this order:
-app.add_linear_acceleration2d_system();
-app.add_linear_velocity2d_system();
+```rust
+use sim_logic::prelude::*;
+
+fn main() -> LogicResult {
+    let mut app = Application::<u8>::new(AppConfig::default())?;
+    let acceleration = LinearAcceleration2d::new(Vec2::new(0.0, -9.81))?;
+    let camera = ActiveCamera2d::centered(12.0)?;
+    let body = CircleVisual::new(1.0, Color::WHITE)?;
+    let start = app.register_world("falling body", move |world| {
+        world.spawn(camera)?;
+        world.spawn((acceleration, body))?;
+        Ok(())
+    })?;
+    app.add_linear_acceleration2d_system();
+    app.add_linear_velocity2d_system();
+    let runner = app.build_headless(start)?;
+    assert_eq!(runner.components::<LinearVelocity2d>().count(), 1);
+    Ok(())
+}
 ```
 
 Acceleration supplies zero velocity if missing; velocity supplies an origin
@@ -54,6 +86,28 @@ Commands first participate after the stage barrier, on a later fixed tick.
 Overflow reports a System failure; writes to entities already visited by that
 System are not rolled back. There is no mass, angular motion, drag, swept
 solver or hidden substep schedule.
+
+## Small steps at large coordinates
+
+`Transform2d::translate_by` and `translated_by` accumulate relative motion in
+`f64`. Both standard motion Systems use this path. `translation()` returns
+the rounded `f32` position used by overlap tests and as the current endpoint
+for drawing. At x = 65536 the next positive `f32` is 1/128 unit away. Moving
+right at 0.25 units per second for 60 ticks of 16,666,667 ns now advances
+0.25 units there. A smaller diagonal component can leave the displayed
+position unchanged for one tick and advance on the next.
+
+Read `accumulated_translation()` to inspect the unrounded position.
+`set_translation` and `teleport` replace it with the supplied coordinates.
+For a proposed collision move, keep the returned `Transform2d` on acceptance.
+Calling `set_translation(candidate.translation())` every tick discards the
+fractional motion. Rejected updates preserve both coordinates.
+
+The step calculation and the standard collider inputs still use `f32`.
+For finer contacts, store authoritative sector coordinates in your model,
+subtract a common local origin before conversion, and reset both the camera
+and body interpolation endpoints on an origin change. Even `f64` cannot add
+arbitrarily small offsets to a very large absolute coordinate.
 
 ## Follow a moving entity
 
@@ -68,17 +122,36 @@ interpolation path. A teleport policy may need to reset both body and camera
 history. The [camera-follow example](../../examples/camera_follow/game.rs)
 shows the ordinary ordering.
 
+`Changed<Transform2d>` and `Changed<ActiveCamera2d>` include the first
+observation and the final history update one tick after movement stops.
+Stationary endpoints and idle motion helpers then leave them unchanged.
+Fractional motion can change a Transform before its rounded position changes.
+A System that mutably dereferences a component can also trigger the filter
+even if it writes the same value.
+
 ## Keep collision geometry separate from appearance
 
 Add `CircleCollider2d` or `RectangleCollider2d` independently of visuals.
 Rectangles are axis-aligned and use full width/height; drawn rounded corners
-do not change their collision shape. Tangency counts as overlap.
+do not change their collision shape. Tangency counts as overlap. Near a
+boundary the helpers resolve rounding uncertainty using an exact sum of
+terms from the input endpoints and sizes. This preserves a real gap even
+when it is much smaller than either shape.
 
 `CircleOverlapEntities`, `RectangleOverlapEntities` and the mixed overlap
 queries take typed candidate filters. Each request performs an allocation-free
 linear scan of live matching ECS rows, not a copied candidate snapshot or a
 spatial-index lookup. Candidate order is not a gameplay tie-break.
 Use disjoint filters when a moving query and candidate query could conflict.
+
+For Q full scans of N candidates, budget for Q times N pair tests. Run
+`cargo bench --locked --no-default-features --bench headless_runtime -- --fixed-overlap-only`
+from the checkout to compare a single player, 128 projectiles and a dense
+group. Each case checks the number of hits and reports pair counts and the
+95th percentile time inside the fixed scan System over 120 measured ticks.
+This excludes extraction, drawing and unrelated Systems. A spatial index
+maintained by an application must account for position edits earlier in
+the same stage.
 
 Typical policies are:
 

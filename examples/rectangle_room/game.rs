@@ -50,7 +50,7 @@ fn move_player(
     let proposed = transform.translated_by(direction * (PLAYER_SPEED * time.seconds_f32()))?;
     let blocked = walls.has_overlap_with_circle(entity.handle(), &proposed, collider)?;
     if !blocked {
-        transform.set_translation(proposed.translation())?;
+        *transform = proposed;
     }
     Ok(())
 }

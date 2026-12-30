@@ -92,8 +92,9 @@ impl CircleCollider2d {
     ///
     /// Tangent circles count as overlapping. Calculation widens coordinates
     /// and radii to `f64` before arithmetic, so subtraction and squaring do not
-    /// overflow for finite `f32` values. Interpolated render positions are not
-    /// involved.
+    /// overflow for finite `f32` values. Ambiguous comparisons use the exact
+    /// sign of the squared distance minus the squared reach for the supplied
+    /// endpoints. Interpolated render positions are not involved.
     pub fn overlaps(
         &self,
         transform: &Transform2d,
@@ -633,41 +634,86 @@ fn validate_rectangle_size(value: Vec2) -> Result<(), RectangleColliderError> {
 }
 
 fn circles_overlap(first: Vec2, first_radius: f32, second: Vec2, second_radius: f32) -> bool {
-    let radius = f64::from(first_radius) + f64::from(second_radius);
-    let radius_squared = radius * radius;
-    let x = f64::from(first.x()) - f64::from(second.x());
-    let y = f64::from(first.y()) - f64::from(second.y());
-    let y_squared = y * y;
-    let approximate_distance_squared = x * x + y_squared;
+    let (a, b) = (f64::from(first_radius), f64::from(second_radius));
+    let (ax, bx) = (f64::from(first.x()), f64::from(second.x()));
+    let (ay, by) = (f64::from(first.y()), f64::from(second.y()));
+    let (x, y) = (ax - bx, ay - by);
+    let distance_squared = x * x + y * y;
+    let radius_squared = (a + b) * (a + b);
 
-    // For validated `f32` geometry, `x*x`, `y*y`, their sum, and the squared
-    // radius are non-negative finite `f64`s; every nonzero squared term is
-    // normal at this widened precision. Rounding `x*x` before a non-cancelling
-    // addition can therefore move the result by at most one adjacent `f64`
-    // versus the fused form. If the comparisons could disagree, the squared
-    // radius must lie between those adjacent results. This conservative
-    // two-step band catches that region and preserves the original boundary.
-    if approximate_distance_squared
+    // All nonzero terms are normal in f64. With u = 2^-53, the rounded
+    // difference enters each square twice, followed by a product rounding
+    // and a non-cancelling sum. The two relative errors are bounded by
+    // (1+u)^4-1 and (1+u)^3-1. Even across a power of two, 16 representable
+    // steps cover their combined uncertainty. This band selects a predicate,
+    // never a tolerance for calling two shapes touching.
+    if distance_squared
         .to_bits()
         .abs_diff(radius_squared.to_bits())
-        <= 2
+        > 16
     {
-        return x.mul_add(x, y_squared) <= radius_squared;
+        return distance_squared < radius_squared;
     }
 
-    approximate_distance_squared <= radius_squared
+    // Expand before rounding the differences. Products of two f32 values
+    // have at most 48 significant bits and are exact in f64.
+    exact_sum_sign([
+        ax * ax,
+        -2.0 * ax * bx,
+        bx * bx,
+        ay * ay,
+        -2.0 * ay * by,
+        by * by,
+        -a * a,
+        -2.0 * a * b,
+        -b * b,
+    ]) <= 0.0
+}
+
+// Grow a non-overlapping floating-point expansion from least to most
+// significant part. TwoSum splits each addition into its rounded result
+// and exact remainder. Discarding zero parts leaves the sign of the last
+// part as the sign of the exact sum. Only used for bounded f32 geometry.
+fn exact_sum_sign<const N: usize>(terms: [f64; N]) -> f64 {
+    let mut parts = [0.0; N];
+    let mut count = 0;
+    for mut carry in terms {
+        let mut written = 0;
+        for index in 0..count {
+            let part = parts[index];
+            let sum = carry + part;
+            let rounded_part = sum - carry;
+            let error = (carry - (sum - rounded_part)) + (part - rounded_part);
+            if error != 0.0 {
+                parts[written] = error;
+                written += 1;
+            }
+            carry = sum;
+        }
+        if carry != 0.0 {
+            parts[written] = carry;
+            written += 1;
+        }
+        count = written;
+    }
+    if count == 0 { 0.0 } else { parts[count - 1] }
 }
 
 fn rectangles_overlap(first: Vec2, first_size: Vec2, second: Vec2, second_size: Vec2) -> bool {
-    let x_distance = (f64::from(first.x()) - f64::from(second.x())).abs();
-    let x_reach = (f64::from(first_size.x()) + f64::from(second_size.x())) * 0.5;
-    if x_distance > x_reach {
-        return false;
+    fn axis_overlap(first: f32, width: f32, second: f32, other_width: f32) -> bool {
+        let (a, b) = (f64::from(first), f64::from(second));
+        let (w, v) = (0.5 * f64::from(width), 0.5 * f64::from(other_width));
+        let distance = (a - b).abs();
+        let reach = w + v;
+        // Rounding is monotone. A tie can hide a gap at mixed scales.
+        if distance == reach {
+            exact_sum_sign([a.max(b), -a.min(b), -w, -v]) <= 0.0
+        } else {
+            distance < reach
+        }
     }
-
-    let y_distance = (f64::from(first.y()) - f64::from(second.y())).abs();
-    let y_reach = (f64::from(first_size.y()) + f64::from(second_size.y())) * 0.5;
-    y_distance <= y_reach
+    axis_overlap(first.x(), first_size.x(), second.x(), second_size.x())
+        && axis_overlap(first.y(), first_size.y(), second.y(), second_size.y())
 }
 
 fn circle_rectangle_overlap(
@@ -676,14 +722,48 @@ fn circle_rectangle_overlap(
     rectangle: Vec2,
     rectangle_size: Vec2,
 ) -> bool {
-    let x_distance = (f64::from(circle.x()) - f64::from(rectangle.x())).abs();
-    let y_distance = (f64::from(circle.y()) - f64::from(rectangle.y())).abs();
+    let (ax, bx) = (f64::from(circle.x()), f64::from(rectangle.x()));
+    let (ay, by) = (f64::from(circle.y()), f64::from(rectangle.y()));
+    let (x, y) = ((ax - bx).abs(), (ay - by).abs());
     let half_width = f64::from(rectangle_size.x()) * 0.5;
     let half_height = f64::from(rectangle_size.y()) * 0.5;
-    let outside_x = (x_distance - half_width).max(0.0);
-    let outside_y = (y_distance - half_height).max(0.0);
-    let radius = f64::from(circle_radius);
-    outside_x.mul_add(outside_x, outside_y * outside_y) <= radius * radius
+    let outside_x = (x - half_width).max(0.0);
+    let outside_y = (y - half_height).max(0.0);
+    let distance_squared = outside_x * outside_x + outside_y * outside_y;
+    let radius_squared = f64::from(circle_radius).powi(2);
+    // Clamping a difference to zero cannot amplify its absolute error.
+    // Each outside coordinate has at most two rounding errors relative to
+    // the original center distance, even when the face nearly cancels it.
+    let uncertainty = 16.0 * f64::EPSILON * (x * x + y * y + radius_squared);
+    if (distance_squared - radius_squared).abs() > uncertainty {
+        return distance_squared < radius_squared;
+    }
+
+    fn outside(a: f64, b: f64, half: f64) -> [f64; 3] {
+        let terms = [a.max(b), -a.min(b), -half];
+        if exact_sum_sign(terms) > 0.0 {
+            terms
+        } else {
+            [0.0; 3]
+        }
+    }
+    let [a, b, c] = outside(ax, bx, half_width);
+    let [d, e, f] = outside(ay, by, half_height);
+    exact_sum_sign([
+        a * a,
+        b * b,
+        c * c,
+        2.0 * a * b,
+        2.0 * a * c,
+        2.0 * b * c,
+        d * d,
+        e * e,
+        f * f,
+        2.0 * d * e,
+        2.0 * d * f,
+        2.0 * e * f,
+        -radius_squared,
+    ]) <= 0.0
 }
 
 #[cfg(test)]
@@ -912,7 +992,7 @@ mod tests {
     }
 
     #[test]
-    fn circle_overlap_keeps_fused_precision_at_the_closed_boundary() {
+    fn circle_overlap_rejects_a_small_gap_at_the_closed_boundary() {
         let delta = 2.0_f32.powi(-26);
         let first = CircleCollider2d::new(5.0).expect("radius should be valid");
         let second = CircleCollider2d::new(delta).expect("radius should be valid");
@@ -927,41 +1007,97 @@ mod tests {
     }
 
     #[test]
-    fn circle_overlap_fast_path_matches_the_fused_reference() {
-        fn reference(first: Vec2, first_radius: f32, second: Vec2, second_radius: f32) -> bool {
-            let x = f64::from(first.x()) - f64::from(second.x());
-            let y = f64::from(first.y()) - f64::from(second.y());
-            let radius = f64::from(first_radius) + f64::from(second_radius);
-            x.mul_add(x, y * y) <= radius * radius
-        }
-
-        let mut state = 0x8d26_4e05_u32;
-        let mut checked = 0_usize;
-        while checked < 100_000 {
-            let mut next = || {
-                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                f32::from_bits(state)
-            };
-            let first = Vec2::new(next(), next());
-            let second = Vec2::new(next(), next());
-            let first_radius = f32::from_bits(next().to_bits() & 0x7fff_ffff);
-            let second_radius = f32::from_bits(next().to_bits() & 0x7fff_ffff);
-            if !first.is_finite()
-                || !second.is_finite()
-                || !first_radius.is_finite()
-                || !second_radius.is_finite()
-                || first_radius <= 0.0
-                || second_radius <= 0.0
-            {
-                continue;
+    fn pythagorean_tangency_is_invariant_under_symmetry_and_scale() {
+        let d = 2_097_171.0_f32 / 268_435_456.0;
+        for power in [-110, -20, 0, 35, 120] {
+            let scale = 2.0_f32.powi(power);
+            let a = CircleCollider2d::new(5.0 * scale).unwrap();
+            let b = CircleCollider2d::new(5.0 * d * scale).unwrap();
+            for (x, y) in [(3.0, 4.0), (4.0, 3.0)] {
+                for (sx, sy) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+                    let center = transform(sx * x * scale, sy * y * scale);
+                    let other_x = x * d * scale;
+                    // Exact center distance at equality is 5 * scale * (1 + d).
+                    for (offset, expected) in [
+                        (other_x.next_down(), true),
+                        (other_x, true),
+                        (other_x.next_up(), false),
+                    ] {
+                        let other = transform(-sx * offset, -sy * y * d * scale);
+                        assert_eq!(a.overlaps(&center, &b, &other), expected);
+                        assert_eq!(b.overlaps(&other, &a, &center), expected);
+                    }
+                }
             }
+        }
+    }
 
+    #[test]
+    fn contact_at_widely_separated_scales_keeps_real_gaps() {
+        let small = f32::from_bits(1);
+        let large = f32::MAX;
+        let left = Vec2::new(-large, 0.0);
+        let right = Vec2::new(small, 0.0);
+        let miss = Vec2::new(small, small);
+        assert!(circles_overlap(left, large, right, small));
+        assert!(!circles_overlap(left, large, miss, small));
+        assert!(!circles_overlap(miss, small, left, large));
+        let size = Vec2::splat(small * 2.0);
+        assert!(circle_rectangle_overlap(left, large, right, size));
+        assert!(!circle_rectangle_overlap(
+            left,
+            large,
+            Vec2::new(small, small * 2.0),
+            size
+        ));
+        let face = Vec2::new(-large * 0.5, 0.0);
+        assert!(rectangles_overlap(face, Vec2::splat(large), right, size));
+        assert!(!rectangles_overlap(
+            face,
+            Vec2::splat(large),
+            right * 2.0,
+            size
+        ));
+    }
+
+    #[test]
+    fn overlap_matches_exact_integer_geometry() {
+        // Integers with up to 24 significant bits fit exactly in f32. The
+        // largest generated square has fewer than 120 bits. This reference
+        // does not use any floating-point distance calculation.
+        let mut state = 0x8d26_4e05_u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            i128::from((state >> 8).max(1)) << (state % 35)
+        };
+        for index in 0..100_000 {
+            let (a, b) = (next(), next());
+            let (ax, ay, bx, by) = match index % 4 {
+                0 => (-a, 0, b, 1),
+                1 => (-a, 0, b, 0),
+                2 => (-a, 0, b / 2, next()),
+                _ => (next(), -next(), next(), next()),
+            };
+            let first = Vec2::new(ax as f32, ay as f32);
+            let second = Vec2::new(bx as f32, by as f32);
+            let x = (ax - bx).abs();
+            let y = (ay - by).abs();
             assert_eq!(
-                circles_overlap(first, first_radius, second, second_radius),
-                reference(first, first_radius, second, second_radius),
-                "mismatch for {first:?}/{first_radius:?} and {second:?}/{second_radius:?}"
+                circles_overlap(first, a as f32, second, b as f32),
+                x * x + y * y <= (a + b).pow(2)
             );
-            checked += 1;
+            let (width, height) = (next(), next());
+            let size = Vec2::new(width as f32, height as f32);
+            let dx = (2 * x - width).max(0);
+            let dy = (2 * y - height).max(0);
+            assert_eq!(
+                circle_rectangle_overlap(first, a as f32, second, size),
+                dx * dx + dy * dy <= (2 * a).pow(2)
+            );
+            assert_eq!(
+                rectangles_overlap(first, Vec2::new(a as f32, b as f32), second, size),
+                2 * x <= a + width && 2 * y <= b + height
+            );
         }
     }
 

@@ -534,3 +534,143 @@ fn zero_direction_is_a_no_op_before_speed_time_overflow() -> Result<(), Box<dyn 
     assert_eq!(transform(&runner, body)?, Transform2d::default());
     Ok(())
 }
+
+#[test]
+fn cardinal_and_diagonal_steps_accumulate_across_large_coordinates() -> Result<(), Box<dyn Error>> {
+    let dt = Duration::from_nanos(16_666_667);
+    for direction in [Vec2::X, -Vec2::X, Vec2::ONE.normalized()] {
+        let mut config = AppConfig::default();
+        config.set_time(TimeConfig::new(dt, 4)?);
+        let mut app = Application::new(config)?;
+        app.bind_wasd(MOVEMENT)?;
+        app.add_digital_movement2d_system();
+        let camera = ActiveCamera2d::centered(1.0)?;
+        let movement = DigitalMovement2d::new(MOVEMENT, 0.25)?;
+        let starts = [0.0, 65536.0, -65536.0];
+        let bodies = starts.map(|x| Transform2d::from_xy(x, x).unwrap());
+        let world = app.register_world("slow bodies", move |world| {
+            world.spawn(camera)?;
+            for transform in bodies {
+                world.spawn((transform, movement))?;
+            }
+            Ok(())
+        })?;
+        let mut runner = app.build_headless(world)?;
+        let keys = if direction == Vec2::X {
+            vec![press(PhysicalKeyCode::KeyD)]
+        } else if direction == -Vec2::X {
+            vec![press(PhysicalKeyCode::KeyA)]
+        } else {
+            vec![press(PhysicalKeyCode::KeyD), press(PhysicalKeyCode::KeyW)]
+        };
+        let initial: Vec<_> = runner
+            .components::<Transform2d>()
+            .map(|(entity, pose)| (entity, pose.translation().x()))
+            .collect();
+        assert_eq!(initial.len(), 3);
+        for index in 0..60 {
+            let report = advance(&mut runner, dt, if index == 0 { &keys } else { &[] })?;
+            assert!(report.failure().is_none());
+            assert_eq!(report.fixed_ticks_attempted(), 1);
+        }
+        for (entity, start) in initial {
+            let pose = transform(&runner, entity)?;
+            let offset = direction * (0.25 * dt.as_secs_f32());
+            let expected =
+                [offset.x(), offset.y()].map(|step| f64::from(start) + 60.0 * f64::from(step));
+            assert_eq!(pose.accumulated_translation(), expected);
+            assert_eq!(
+                pose.translation(),
+                Vec2::new(expected[0] as f32, expected[1] as f32)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn absolute_writes_reset_fractional_motion_but_rejected_updates_do_not() -> LogicResult {
+    let start = Vec2::splat(65536.0);
+    let small = Vec2::splat(1.0 / 512.0);
+    let mut pose = Transform2d::new(start)?;
+    pose.translate_by(small)?;
+    assert_eq!(pose.translation(), start);
+    let before = pose.accumulated_translation();
+    let proposed = pose.translated_by(small)?.translated_by(small)?;
+    assert_eq!(proposed.previous_translation(), start);
+    assert_eq!(proposed.translation(), Vec2::splat(start.x().next_up()));
+    assert_eq!(
+        proposed.accumulated_translation(),
+        [65536.0 + 3.0 / 512.0; 2]
+    );
+    assert_eq!(pose.accumulated_translation(), before);
+    assert!(pose.translate_by(Vec2::new(1.0, f32::INFINITY)).is_err());
+    assert_eq!(pose.accumulated_translation(), before);
+    pose.set_translation(start)?;
+    assert_eq!(pose.accumulated_translation(), [65536.0; 2]);
+    pose.translate_by(small)?;
+    pose.teleport(start)?;
+    assert_eq!(pose.accumulated_translation(), [65536.0; 2]);
+    assert_eq!(pose.previous_translation(), pose.translation());
+    Ok(())
+}
+
+#[test]
+fn idle_motion_and_camera_stop_notifying_after_history_catches_up() -> Result<(), Box<dyn Error>> {
+    use sim_logic::bevy_ecs::prelude::Changed;
+
+    #[derive(Default)]
+    struct Changes(Vec<(usize, usize)>);
+
+    let mut app = test_application(1)?;
+    app.register_app_resource(Changes::default())?;
+    app.add_linear_velocity2d_system();
+    app.add_digital_movement2d_system();
+    app.add_camera_follow2d_system();
+    app.add_fixed_system(
+        |poses: Query<&Transform2d, Changed<Transform2d>>,
+         cameras: Query<&ActiveCamera2d, Changed<ActiveCamera2d>>,
+         mut changes: AppResMut<Changes>| {
+            changes
+                .0
+                .push((poses.iter().count(), cameras.iter().count()));
+        },
+    );
+    let camera = ActiveCamera2d::centered(1.0)?;
+    let movement = DigitalMovement2d::new(MOVEMENT, 10.0)?;
+    let stopped = DigitalMovement2d::new(MOVEMENT, 0.0)?;
+    let world = app.register_world("idle followers", move |world| {
+        world.spawn(camera)?;
+        world.spawn((
+            movement,
+            LinearVelocity2d::default(),
+            CameraFollowTarget2d::default(),
+        ))?;
+        world.spawn(stopped)?;
+        Ok(())
+    })?;
+    let mut runner = app.build_headless(world)?;
+    for keys in [
+        &[][..],
+        &[],
+        &[press(PhysicalKeyCode::KeyD)],
+        &[release(PhysicalKeyCode::KeyD)],
+        &[],
+        &[],
+    ] {
+        let report = advance(&mut runner, STEP, keys)?;
+        assert!(report.failure().is_none());
+    }
+    let changes = &runner
+        .app_resource::<Changes>()
+        .ok_or("missing observations")?
+        .0;
+    assert_eq!(changes, &[(2, 1), (0, 0), (1, 1), (1, 1), (0, 0), (0, 0)]);
+    let (_, camera) = runner
+        .components::<ActiveCamera2d>()
+        .next()
+        .ok_or("missing camera")?;
+    assert_eq!(camera.center(), Vec2::X);
+    assert_eq!(camera.previous_center(), camera.center());
+    Ok(())
+}
