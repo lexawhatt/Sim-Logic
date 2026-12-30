@@ -180,14 +180,14 @@ fn ready(runner: &mut HeadlessRunner<app::Action>) -> LogicResult {
         if local(runner)?.phase == scene::Phase::Ready {
             return Ok(());
         }
-        advance(runner, Duration::ZERO, &[])?;
+        let _ = advance(runner, Duration::ZERO, &[])?;
     }
     assert_eq!(local(runner)?.phase, scene::Phase::Ready);
     Ok(())
 }
 
 fn aim_at_ground(runner: &mut HeadlessRunner<app::Action>) -> LogicResult {
-    advance(
+    let _ = advance(
         runner,
         Duration::ZERO,
         &[InputEvent::key(
@@ -196,9 +196,9 @@ fn aim_at_ground(runner: &mut HeadlessRunner<app::Action>) -> LogicResult {
         )],
     )?;
     for _ in 0..5 {
-        advance(runner, STEP * 4, &[])?;
+        let _ = advance(runner, STEP * 4, &[])?;
     }
-    advance(
+    let _ = advance(
         runner,
         Duration::ZERO,
         &[InputEvent::key(
@@ -217,12 +217,12 @@ fn break_one(runner: &mut HeadlessRunner<app::Action>) -> LogicResult<([i32; 3],
         .ok_or("capture")?
         .requested()
     {
-        advance(runner, Duration::ZERO, &click(GAME, MouseButton::Left)?)?;
+        let _ = advance(runner, Duration::ZERO, &click(GAME, MouseButton::Left)?)?;
     }
     let hit = session(runner)?.game.target().ok_or("ground target")?;
     let block = session(runner)?.game.active_region().get(hit.cell);
     let edits = session(runner)?.edits;
-    advance(runner, Duration::ZERO, &click(GAME, MouseButton::Left)?)?;
+    let _ = advance(runner, Duration::ZERO, &click(GAME, MouseButton::Left)?)?;
     assert_eq!(session(runner)?.edits, edits + 1);
     assert_eq!(
         session(runner)?.game.active_region().get(hit.cell),
@@ -250,7 +250,7 @@ fn loading_rejects_game_actions_and_idle_frames_share_mesh_storage() -> LogicRes
     assert_eq!(local(&runner)?.phase, scene::Phase::Loading);
     assert!(!runner.resource::<View3d>().ok_or("view")?.enabled());
     assert_eq!(runner.components::<projection::ChunkPart>().count(), 0);
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &click(GAME, MouseButton::Left)?,
@@ -275,7 +275,7 @@ fn loading_rejects_game_actions_and_idle_frames_share_mesh_storage() -> LogicRes
         .collect();
     assert!(!assets.is_empty());
     for _ in 0..3 {
-        advance(&mut runner, Duration::ZERO, &[])?;
+        let _ = advance(&mut runner, Duration::ZERO, &[])?;
     }
     assert_eq!(
         local(&runner)?.rebuilt_chunks,
@@ -347,7 +347,7 @@ fn ui_capture_cancellation_and_pause_keep_gameplay_exclusive() -> LogicResult {
     aim_at_ground(&mut runner)?;
     let selected = session(&runner)?.game.inventory.selected();
     let slot = button_position(view::Button::Slot(2))?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -360,7 +360,7 @@ fn ui_capture_cancellation_and_pause_keep_gameplay_exclusive() -> LogicResult {
     assert_eq!(session(&runner)?.edits, 0);
     assert_eq!(session(&runner)?.game.inventory.selected(), selected);
     for cancellation in [InputEvent::PointerLeft, InputEvent::FocusLost] {
-        advance(
+        let _ = advance(
             &mut runner,
             Duration::ZERO,
             &[
@@ -374,8 +374,8 @@ fn ui_capture_cancellation_and_pause_keep_gameplay_exclusive() -> LogicResult {
     }
     // Focus loss opens the pause menu. The creative inventory exposes the
     // hotbar again, with the cursor free and gameplay still paused.
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::KeyE))?;
-    advance(
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::KeyE))?;
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &click(slot, MouseButton::Left)?,
@@ -384,9 +384,9 @@ fn ui_capture_cancellation_and_pause_keep_gameplay_exclusive() -> LogicResult {
         session(&runner)?.game.inventory.selected(),
         model::Block::Wood
     );
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::KeyP))?;
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::KeyP))?;
     assert!(!runner.is_paused());
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::KeyP))?;
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::KeyP))?;
     assert!(runner.is_paused());
     let ticks = session(&runner)?.ticks;
     let paused_position = session(&runner)?.game.player.position;
@@ -399,7 +399,7 @@ fn ui_capture_cancellation_and_pause_keep_gameplay_exclusive() -> LogicResult {
     assert_eq!(session(&runner)?.ticks, ticks);
     assert_eq!(session(&runner)?.game.player.position, paused_position);
     assert_eq!(session(&runner)?.edits, 0);
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::Digit2))?;
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::Digit2))?;
     assert_eq!(
         session(&runner)?.game.inventory.selected(),
         model::Block::Stone
@@ -408,7 +408,7 @@ fn ui_capture_cancellation_and_pause_keep_gameplay_exclusive() -> LogicResult {
     assert!(runner.is_paused());
     assert!(local(&runner)?.paused);
     assert_eq!(session(&runner)?.ticks, ticks);
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::KeyP))?;
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::KeyP))?;
     assert!(!runner.is_paused());
     Ok(())
 }
@@ -419,19 +419,19 @@ fn right_click_builds_one_selected_block_and_breaking_returns_inventory() -> Log
     let mut runner = runner(scratch.save())?;
     ready(&mut runner)?;
     aim_at_ground(&mut runner)?;
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::Digit3))?;
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::Digit3))?;
     let target = session(&runner)?.game.target().ok_or("placement target")?;
     let cell = target.adjacent.ok_or("placement face")?;
     let inventory = session(&runner)?.game.inventory.clone();
     let slot = button_position(view::Button::Slot(1))?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &click(slot, MouseButton::Right)?,
     )?;
     assert_eq!(session(&runner)?.edits, 0, "UI owns its entire panel area");
     assert_eq!(session(&runner)?.game.inventory, inventory);
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &click(GAME, MouseButton::Left)?,
@@ -441,7 +441,7 @@ fn right_click_builds_one_selected_block_and_breaking_returns_inventory() -> Log
         0,
         "capture click is not a terrain edit"
     );
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &click(GAME, MouseButton::Right)?,
@@ -455,7 +455,7 @@ fn right_click_builds_one_selected_block_and_breaking_returns_inventory() -> Log
         inventory.count(model::Block::Wood) - 1
     );
     assert_eq!(session(&runner)?.edits, 1);
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &click(GAME, MouseButton::Left)?,
@@ -476,13 +476,13 @@ fn new_material_parts_retire_without_replacing_surviving_chunk_entities() -> Log
     ready(&mut runner)?;
     aim_at_ground(&mut runner)?;
     let original = part_snapshots(&runner)?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &click(GAME, MouseButton::Left)?,
     )?;
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::Digit3))?;
-    advance(
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::Digit3))?;
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &click(GAME, MouseButton::Right)?,
@@ -510,7 +510,7 @@ fn new_material_parts_retire_without_replacing_surviving_chunk_entities() -> Log
         }
     }
 
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &click(GAME, MouseButton::Left)?,
@@ -544,12 +544,12 @@ fn save_and_load_restore_both_regions_through_a_fresh_world_generation() -> Logi
     let meadow = break_one(&mut runner)?;
     travel(&mut runner)?;
     let canyon = break_one(&mut runner)?;
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::Digit3))?;
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::F7))?;
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::Digit3))?;
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::F7))?;
     assert!(session(&runner)?.notice.starts_with("Saved"));
     let saved_inventory = session(&runner)?.game.inventory.clone();
     travel(&mut runner)?;
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::Digit5))?;
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::Digit5))?;
     let old_generation = runner.world_generation();
     let old_epoch = session(&runner)?.epoch;
     let loaded = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::F9))?;
@@ -589,13 +589,13 @@ fn load_io_and_corruption_failures_preserve_the_running_game() -> LogicResult {
     let broken = break_one(&mut runner)?;
     let inventory = session(&runner)?.game.inventory.clone();
     let generation = runner.world_generation();
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::KeyP))?;
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::KeyP))?;
     assert!(runner.is_paused());
     for corrupt_file in [false, true] {
         if corrupt_file {
             std::fs::write(scratch.save(), b"not a valid voxel save")?;
         }
-        advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::F9))?;
+        let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::F9))?;
         assert!(session(&runner)?.notice.starts_with("Load failed:"));
         assert!(
             runner
@@ -612,13 +612,13 @@ fn load_io_and_corruption_failures_preserve_the_running_game() -> LogicResult {
         );
     }
     // A conflicting sibling temp file must fail without replacing either file.
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::F7))?;
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::F7))?;
     let old_save = std::fs::read(scratch.save())?;
     let temp = scratch
         .0
         .join(format!("world.save.{}.tmp", std::process::id()));
     std::fs::write(&temp, b"owned by another save attempt")?;
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::F7))?;
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::F7))?;
     assert!(session(&runner)?.notice.starts_with("Save failed:"));
     assert!(
         runner
@@ -637,10 +637,10 @@ fn cancelled_jump_press_does_not_execute_on_a_later_fixed_tick() -> LogicResult 
     let scratch = Scratch::new()?;
     let mut runner = runner(scratch.save())?;
     ready(&mut runner)?;
-    advance(&mut runner, STEP * 4, &[])?;
+    let _ = advance(&mut runner, STEP * 4, &[])?;
     assert!(session(&runner)?.game.player.grounded);
     let y = session(&runner)?.game.player.position[1];
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -652,7 +652,7 @@ fn cancelled_jump_press_does_not_execute_on_a_later_fixed_tick() -> LogicResult 
         !local(&runner)?.movement.jump,
         "focus loss must discard pending motion"
     );
-    advance(&mut runner, STEP, &[])?;
+    let _ = advance(&mut runner, STEP, &[])?;
     assert!(session(&runner)?.game.player.position[1] <= y);
     Ok(())
 }
@@ -675,7 +675,7 @@ fn discarded_chunk_commands_are_retried_after_a_later_system_failure() -> LogicR
         Some(FrameFailure::System { .. })
     ));
     assert_eq!(runner.components::<projection::ChunkPart>().count(), 0);
-    advance(&mut runner, Duration::ZERO, &[])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[])?;
     ready(&mut runner)?;
     assert!(
         runner.components::<projection::ChunkPart>().count() > 0,
@@ -713,7 +713,7 @@ fn rejected_structural_batch_keeps_old_meshes_then_retries_the_canonical_edit() 
         .components::<projection::ChunkStamp>()
         .map(|(entity, stamp)| (entity, stamp.chunk, stamp.revision, stamp.epoch))
         .collect();
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &click(GAME, MouseButton::Left)?,
@@ -749,7 +749,7 @@ fn rejected_structural_batch_keeps_old_meshes_then_retries_the_canonical_edit() 
             (chunk, revision, epoch)
         );
     }
-    advance(&mut runner, Duration::ZERO, &[])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[])?;
     let dirty: Vec<_> = revisions
         .iter()
         .filter_map(|(chunk, revision)| {
@@ -780,7 +780,7 @@ fn a_failed_load_cannot_install_during_an_unrelated_later_travel() -> LogicResul
     });
     let mut runner = application.build_headless(initial)?;
     ready(&mut runner)?;
-    advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::F7))?;
+    let _ = advance(&mut runner, Duration::ZERO, &key(PhysicalKeyCode::F7))?;
     assert!(session(&runner)?.notice.starts_with("Saved"));
     let broken = break_one(&mut runner)?;
     let inventory = session(&runner)?.game.inventory.clone();

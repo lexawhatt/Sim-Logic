@@ -130,6 +130,7 @@ pub(super) fn route(
     mut commands: Commands,
     mut edited: EventWriter<Edited>,
 ) -> LogicResult {
+    local.pointer.begin_frame(&input);
     local.departing = false;
     if session
         .pending_load

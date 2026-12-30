@@ -30,6 +30,10 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CommandEnqueueError {
+    /// A previous limit or reservation failure already rejected this batch.
+    /// The stage report retains the original cause even if a System aborts.
+    /// See [`crate::system::SystemRunFailure::first_command_error`].
+    StageAlreadyFailed,
     /// The configured command-count limit has been reached.
     LimitExceeded {
         /// Frozen maximum command count for one stage.
@@ -50,6 +54,9 @@ pub enum CommandEnqueueError {
 impl fmt::Display for CommandEnqueueError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::StageAlreadyFailed => {
+                formatter.write_str("a previous command already failed this stage")
+            }
             Self::LimitExceeded { limit } => {
                 write!(formatter, "stage command limit of {limit} was exceeded")
             }
@@ -500,6 +507,9 @@ impl CommandQueue {
 
     fn prepare_push(&mut self, slots: usize) -> Result<usize, CommandEnqueueError> {
         debug_assert_ne!(slots, 0);
+        if self.poison.is_some() {
+            return Err(CommandEnqueueError::StageAlreadyFailed);
+        }
         let Some(requested) = self.used_slots.checked_add(slots) else {
             self.poison = Some(QueuePoison::LimitExceeded);
             return Err(CommandEnqueueError::LimitExceeded { limit: self.limit });
@@ -513,6 +523,13 @@ impl CommandQueue {
             return Err(CommandEnqueueError::AllocationFailed);
         }
         Ok(requested)
+    }
+
+    pub(crate) fn first_enqueue_error(&self) -> Option<CommandEnqueueError> {
+        self.poison.map(|cause| match cause {
+            QueuePoison::LimitExceeded => CommandEnqueueError::LimitExceeded { limit: self.limit },
+            QueuePoison::AllocationFailed => CommandEnqueueError::AllocationFailed,
+        })
     }
 
     pub(crate) fn transition_requests(&self) -> impl Iterator<Item = TransitionRequest> + '_ {
@@ -531,7 +548,8 @@ impl CommandQueue {
         self.clear_reusing_storage();
     }
 
-    pub(crate) fn validate_and_apply(
+    #[cfg(test)]
+    fn validate_and_apply(
         &mut self,
         world: &mut World,
         approved: &mut ApprovedComponents,
@@ -552,7 +570,10 @@ impl CommandQueue {
         result
     }
 
-    fn validate_and_apply_inner(
+    /// Every fallible check must finish before draining any command. On
+    /// rejection the barrier still needs all queued intents for retirement.
+    /// The caller clears queue and validation storage after either outcome.
+    pub(crate) fn validate_and_apply_inner(
         &mut self,
         world: &mut World,
         approved: &mut ApprovedComponents,
@@ -965,7 +986,11 @@ impl DirectIntentIssuer {
 /// Managed, stage-deferred command access for ordinary Sim;Logic Systems.
 ///
 /// Commands are retained in deterministic call order and become visible only
-/// after the current stage passes whole-batch validation.
+/// after the current stage passes whole-batch validation. If enqueueing fails
+/// for capacity or allocation reasons, later commands in that stage return
+/// [`CommandEnqueueError::StageAlreadyFailed`]. A zero-copy no-op still succeeds.
+/// The entity limit bounds the final count. Applying a spawn before a despawn
+/// may temporarily require space for both entities.
 #[derive(SystemParam)]
 pub struct LogicCommands<'w> {
     queue: ResMut<'w, CommandQueue>,

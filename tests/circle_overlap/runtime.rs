@@ -303,7 +303,7 @@ fn query_rejects_foreign_missing_and_disabled_source_handles() -> Result<(), Box
     })?;
     let mut runner = application.build_headless(initial)?;
 
-    advance(&mut runner)?;
+    let _ = advance(&mut runner)?;
     let observation = runner
         .resource::<InvalidSourceObservation>()
         .ok_or("invalid-source observation should remain")?;
@@ -377,7 +377,7 @@ fn disjoint_filters_allow_moving_a_source_and_querying_in_one_system() -> Result
     })?;
     let mut runner = application.build_headless(initial)?;
 
-    advance(&mut runner)?;
+    let _ = advance(&mut runner)?;
     let observation = runner
         .resource::<DisjointObservation>()
         .ok_or("disjoint observation should remain")?;

@@ -225,7 +225,6 @@ fn replacement_application(
     let mut config = AppConfig::default();
     config.set_render_limits(RenderLimits::default().with_max_world_lines(line_limit));
     let mut application = Application::<TestAction>::new(config)?;
-    application.add_fallible_system(Stage::FrameUpdate, replace_from_frame);
 
     let target_camera = ActiveCamera2d::centered(20.0)?;
     let target_line = LineVisual::new(Vec2::new(4.0, 2.0), 2.0, Color::WHITE)?;
@@ -243,6 +242,7 @@ fn replacement_application(
         world.insert_resource(Route(target))?;
         Ok(())
     })?;
+    application.add_fallible_frame_system_for(initial, replace_from_frame)?;
     Ok((application, initial))
 }
 
@@ -267,6 +267,17 @@ fn line_candidate_commits_or_stays_precommit_when_its_limit_rejects_it()
     assert_eq!(extracted.world_generation(), runner.world_generation());
     assert_eq!(extracted.resolved_lines().len(), 1);
     assert!(extracted.resolved_circles().is_empty());
+
+    let FrameOutcome::Advanced(next) = runner.advance_frame(FrameRequest::new(
+        Duration::from_millis(20),
+        &[],
+        viewport()?,
+    )) else {
+        return Err("first frame in the destination was rejected".into());
+    };
+    assert!(next.failure().is_none());
+    assert!(matches!(next.transition(), FrameTransition::None));
+    assert_eq!(next.fixed_ticks_attempted(), 1);
 
     let (application, initial) = replacement_application(0)?;
     let mut runner = application.build_headless(initial)?;

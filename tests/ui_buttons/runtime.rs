@@ -89,7 +89,7 @@ fn event_time_clicks_are_exclusive_and_retained_fixed_edges_never_repeat_ui() ->
     assert_eq!(counters(&runner)?.background, 1);
     assert_eq!(board(&runner)?.ticks, 3);
     // A keyboard alias must never become a mouse press or place a marker.
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -105,7 +105,7 @@ fn event_time_clicks_are_exclusive_and_retained_fixed_edges_never_repeat_ui() ->
 #[test]
 fn cancelled_and_outside_gestures_cannot_commit_another_target() -> LogicResult {
     let mut runner = runner()?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -118,7 +118,7 @@ fn cancelled_and_outside_gestures_cannot_commit_another_target() -> LogicResult 
     assert_eq!(counters(&runner)?.cancellations, 1);
     assert_eq!(counters(&runner)?.background, 0);
     // An outside press belongs to the game; releasing over COUNT cannot adopt it.
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -131,7 +131,7 @@ fn cancelled_and_outside_gestures_cannot_commit_another_target() -> LogicResult 
     assert_eq!(counters(&runner)?.background, 1);
     assert_eq!(counters(&runner)?.clicks, 0);
     for cancellation in [InputEvent::PointerLeft, InputEvent::FocusLost] {
-        advance(
+        let _ = advance(
             &mut runner,
             Duration::ZERO,
             &[pointer(COUNT)?, mouse(ButtonState::Pressed), cancellation],
@@ -140,7 +140,7 @@ fn cancelled_and_outside_gestures_cannot_commit_another_target() -> LogicResult 
     }
     assert_eq!(counters(&runner)?.cancellations, 3);
     assert_eq!(counters(&runner)?.clicks, 0);
-    advance(&mut runner, Duration::ZERO, &click(COUNT)?)?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(COUNT)?)?;
     assert_eq!(counters(&runner)?.clicks, 1);
     Ok(())
 }
@@ -148,7 +148,7 @@ fn cancelled_and_outside_gestures_cannot_commit_another_target() -> LogicResult 
 #[test]
 fn disabling_during_capture_suppresses_release_even_if_reenabled_first() -> LogicResult {
     let mut runner = runner()?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -164,11 +164,11 @@ fn disabling_during_capture_suppresses_release_even_if_reenabled_first() -> Logi
     assert_eq!(counters(&runner)?.cancellations, 1);
     assert_eq!(counters(&runner)?.clicks, 0);
     assert_eq!(counters(&runner)?.background, 0);
-    advance(&mut runner, Duration::ZERO, &click(COUNT)?)?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(COUNT)?)?;
     assert_eq!(counters(&runner)?.clicks, 1);
-    advance(&mut runner, Duration::ZERO, &click(TOGGLE)?)?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(TOGGLE)?)?;
     assert!(!board(&runner)?.count_enabled);
-    advance(&mut runner, Duration::ZERO, &click(COUNT)?)?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(COUNT)?)?;
     assert_eq!(counters(&runner)?.clicks, 1);
     assert_eq!(
         counters(&runner)?.background,
@@ -181,18 +181,18 @@ fn disabling_during_capture_suppresses_release_even_if_reenabled_first() -> Logi
 #[test]
 fn pause_keeps_buttons_live_and_freezes_fixed_ticks_and_background() -> LogicResult {
     let mut runner = runner()?;
-    advance(&mut runner, STEP, &[])?;
-    advance(&mut runner, Duration::ZERO, &click(PAUSE)?)?;
+    let _ = advance(&mut runner, STEP, &[])?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(PAUSE)?)?;
     assert!(runner.is_paused());
     let paused = advance(&mut runner, STEP * 3, &click(COUNT)?)?;
     assert_eq!(paused.fixed_ticks_attempted(), 0);
-    advance(&mut runner, Duration::ZERO, &click(GAME)?)?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(GAME)?)?;
     assert_eq!(counters(&runner)?.clicks, 1);
     assert_eq!(counters(&runner)?.background, 0);
     assert_eq!(board(&runner)?.ticks, 1);
-    advance(&mut runner, Duration::ZERO, &click(PAUSE)?)?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(PAUSE)?)?;
     assert!(!runner.is_paused());
-    advance(&mut runner, STEP, &click(GAME)?)?;
+    let _ = advance(&mut runner, STEP, &click(GAME)?)?;
     assert_eq!(board(&runner)?.ticks, 2);
     assert_eq!(counters(&runner)?.clicks, 1);
     assert_eq!(counters(&runner)?.background, 1);
@@ -202,9 +202,9 @@ fn pause_keeps_buttons_live_and_freezes_fixed_ticks_and_background() -> LogicRes
 #[test]
 fn two_factory_replacements_reset_local_ownership_and_keep_counters() -> LogicResult {
     let mut runner = runner()?;
-    advance(&mut runner, STEP, &click(COUNT)?)?;
-    advance(&mut runner, Duration::ZERO, &click(GAME)?)?;
-    advance(&mut runner, Duration::ZERO, &click(TOGGLE)?)?;
+    let _ = advance(&mut runner, STEP, &click(COUNT)?)?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(GAME)?)?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(TOGGLE)?)?;
     let old_target = board(&runner)?.count_target;
     let old_generation = runner.world_generation();
     let next = click(NEXT)?;
@@ -233,7 +233,7 @@ fn two_factory_replacements_reset_local_ownership_and_keep_counters() -> LogicRe
         "old-World tail must not place"
     );
     assert_eq!(counters(&runner)?.replacements, 1);
-    advance(&mut runner, Duration::ZERO, &click(COUNT)?)?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(COUNT)?)?;
     let returned = advance(&mut runner, Duration::ZERO, &click(NEXT)?)?;
     assert!(matches!(
         returned.transition(),
@@ -253,21 +253,21 @@ fn two_factory_replacements_reset_local_ownership_and_keep_counters() -> LogicRe
 fn marker_limit_and_clear_leave_the_persistent_game_counter_intact() -> LogicResult {
     let mut runner = runner()?;
     for _ in 0..app::MAX_MARKERS + 1 {
-        advance(&mut runner, STEP, &click(GAME)?)?;
+        let _ = advance(&mut runner, STEP, &click(GAME)?)?;
     }
     assert_eq!(
         runner.components::<scene::Marker>().count(),
         app::MAX_MARKERS
     );
     assert_eq!(counters(&runner)?.background, app::MAX_MARKERS as u32);
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[InputEvent::key(PhysicalKeyCode::KeyR, ButtonState::Pressed)],
     )?;
     assert_eq!(runner.components::<scene::Marker>().count(), 0);
     assert_eq!(counters(&runner)?.background, app::MAX_MARKERS as u32);
-    advance(&mut runner, Duration::ZERO, &click(GAME)?)?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(GAME)?)?;
     assert_eq!(runner.components::<scene::Marker>().count(), 1);
     assert_eq!(counters(&runner)?.background, app::MAX_MARKERS as u32 + 1);
     Ok(())
@@ -288,17 +288,17 @@ fn managed_labels_are_small_and_retain_unchanged_text_until_a_displayed_value_ch
         .ok_or("simulation time label")?;
     let initial_storage = text.text().as_ptr();
     // Both idle frames and sub-second simulation changes retain the same label.
-    advance(&mut runner, Duration::ZERO, &[])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[])?;
     for _ in 0..24 {
-        advance(&mut runner, STEP * 4, &[])?;
+        let _ = advance(&mut runner, STEP * 4, &[])?;
     }
     let unchanged = runner.component::<ScreenTextVisual>(timer)?;
     assert_eq!(unchanged.text(), "0 s");
     assert_eq!(unchanged.text().as_ptr(), initial_storage);
-    advance(&mut runner, STEP * 4, &[])?;
+    let _ = advance(&mut runner, STEP * 4, &[])?;
     assert_eq!(runner.component::<ScreenTextVisual>(timer)?.text(), "1 s");
-    advance(&mut runner, Duration::ZERO, &click(COUNT)?)?;
-    advance(&mut runner, Duration::ZERO, &click(NEXT)?)?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(COUNT)?)?;
+    let _ = advance(&mut runner, Duration::ZERO, &click(NEXT)?)?;
     assert_eq!(runner.text_font_count(), 2);
     assert_eq!(runner.text_font_bytes(), font_bytes);
     let snapshot = runner.extracted_frame().ok_or("replacement snapshot")?;
@@ -313,7 +313,7 @@ fn managed_labels_are_small_and_retain_unchanged_text_until_a_displayed_value_ch
     // Factories/Startup cannot read application resources. Canonical counters
     // already survived, while inherited labels refresh on the next frame.
     assert_eq!(counters(&runner)?.clicks, 1);
-    advance(&mut runner, Duration::ZERO, &[])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[])?;
     let (clicks, _) = runner
         .components::<view::Label>()
         .find(|(_, label)| {

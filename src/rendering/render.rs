@@ -233,6 +233,7 @@ impl RenderLimits {
         self.max_world_sprites
     }
     /// Sets the World sprite limit independently of screen placements.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_max_world_sprites(mut self, count: usize) -> Self {
         self.max_world_sprites = count;
         self
@@ -247,6 +248,7 @@ impl RenderLimits {
     /// Disables/enables CPU screen reuse for diagnostics with the same budgets.
     /// Disabled mode reconstructs scenes without relaxing any checks. This does
     /// not disable native Prepared/Compact retention or change rendered semantics.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_screen_scene_reuse(mut self, enabled: bool) -> Self {
         self.screen_scene_reuse = enabled;
         self
@@ -288,6 +290,7 @@ impl RenderLimits {
         self.max_screen_polylines
     }
     /// Sets the open-path count limit independently of line/circle limits.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_max_screen_polylines(mut self, count: usize) -> Self {
         self.max_screen_polylines = count;
         self
@@ -299,16 +302,19 @@ impl RenderLimits {
     }
     /// Sets aggregate open-path points inspected per frame, separate from the
     /// SceneBudget charged for visible commands/points and per-path construction.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_max_screen_polyline_points(mut self, count: usize) -> Self {
         self.max_screen_polyline_points = count;
         self
     }
     /// Sets the screen-line count limit independently of shared scene work/byte limits.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_max_screen_lines(mut self, count: usize) -> Self {
         self.max_screen_lines = count;
         self
     }
     /// Sets the screen-circle count limit independently of shared scene work/byte limits.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_max_screen_circles(mut self, count: usize) -> Self {
         self.max_screen_circles = count;
         self
@@ -348,6 +354,7 @@ impl RenderLimits {
     /// Text is disabled by default. Also set the text byte and glyph allowances
     /// and desktop frame limits for glyph draws and font-atlas texture storage.
     #[cfg(feature = "headless-text")]
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_max_screen_texts(mut self, limit: usize) -> Self {
         self.max_screen_texts = limit;
         self
@@ -357,6 +364,7 @@ impl RenderLimits {
     ///
     /// Zero permits empty strings only; text source and glyph caps still apply.
     #[cfg(feature = "headless-text")]
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_max_screen_text_bytes(mut self, limit: usize) -> Self {
         self.max_screen_text_bytes = limit;
         self
@@ -367,6 +375,7 @@ impl RenderLimits {
     /// Zero permits labels with no shaped glyphs; it does not disable their
     /// source count or UTF-8 byte checks.
     #[cfg(feature = "headless-text")]
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_max_screen_text_glyphs(mut self, limit: usize) -> Self {
         self.max_screen_text_glyphs = limit;
         self
@@ -381,6 +390,7 @@ impl RenderLimits {
     ///
     /// Final target composition also needs a pass and color texture allowance
     /// in FrameLimits. The default zero limits do not enable 3D rendering.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_three_d_render_limits(mut self, limits: ThreeDRenderLimits) -> Self {
         self.three_d = limits;
         self
@@ -391,12 +401,14 @@ impl RenderLimits {
     /// The default is zero. Also configure FrameLimits with texture storage
     /// and enough passes for images interleaved with rectangle runs. Each image
     /// initially uses one compositor source; this is not an atlas-batch API.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_max_screen_images(mut self, limit: usize) -> Self {
         self.max_screen_images = limit;
         self
     }
 
     /// Replaces only aggregate presentation limits, preserving source/Scene caps.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_frame_limits(mut self, limits: FrameLimits) -> Self {
         self.frame_limits = limits;
         self
@@ -406,6 +418,7 @@ impl RenderLimits {
     ///
     /// Zero is valid and disables managed rectangle extraction. The Scene
     /// command budget still limits the combined primitive count.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_max_world_rectangles(mut self, limit: usize) -> Self {
         self.max_world_rectangles = limit;
         self
@@ -415,6 +428,7 @@ impl RenderLimits {
     ///
     /// Zero is valid and disables managed line extraction. The Scene command
     /// budget still limits all nonzero primitives together.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_max_world_lines(mut self, limit: usize) -> Self {
         self.max_world_lines = limit;
         self
@@ -424,6 +438,7 @@ impl RenderLimits {
     ///
     /// Zero disables screen rectangle extraction. The screen Scene command
     /// budget may impose a smaller cap independently.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_max_screen_rectangles(mut self, limit: usize) -> Self {
         self.max_screen_rectangles = limit;
         self
@@ -433,6 +448,7 @@ impl RenderLimits {
     ///
     /// Zero budget fields are valid and are enforced during extraction.
     /// This does not change the desktop compositor's aggregate FrameLimits.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_screen_scene_budget(mut self, budget: SceneBudget) -> Self {
         self.screen_scene_budget = budget;
         self

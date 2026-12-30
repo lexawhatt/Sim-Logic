@@ -111,6 +111,16 @@ pub enum ComponentApprovalError {
         /// Bevy diagnostic name of the missing required component.
         required: String,
     },
+    /// A manual Resource implementation omitted Bevy's storage marker.
+    MissingResourceMarker {
+        /// Rust type that should use the Resource derive.
+        resource: &'static str,
+    },
+    /// A component is explicitly supplied more than once, including nested bundles.
+    DuplicateBundleComponent {
+        /// Bevy diagnostic name of the repeated component.
+        component: String,
+    },
     /// A bundle mentions a component type outside the frozen approved set.
     UnapprovedBundleComponent {
         /// Bevy diagnostic name when the type was registered by another
@@ -137,6 +147,16 @@ impl fmt::Display for ComponentApprovalError {
                 formatter,
                 "component `{component}` requires unapproved component `{required}`"
             ),
+            Self::MissingResourceMarker { resource } => write!(
+                formatter,
+                "Resource `{resource}` requires Bevy's IsResource marker. Use #[derive(Resource)]"
+            ),
+            Self::DuplicateBundleComponent { component } => {
+                write!(
+                    formatter,
+                    "bundle explicitly supplies component `{component}` more than once"
+                )
+            }
             Self::UnapprovedBundleComponent { component } => {
                 write!(
                     formatter,
@@ -299,11 +319,13 @@ pub(crate) fn validate_resource<R: Resource>(
         });
     }
     let is_resource_id = world.register_component::<IsResource>();
+    let mut has_marker = false;
     if let Some(required) = world.get_required_components_by_id(resource_id) {
         for required_id in required.iter_ids() {
             // Every Bevy resource requires this internal marker. It is part of
             // Bevy's storage machinery, not a user-declared required component.
             if required_id == is_resource_id {
+                has_marker = true;
                 continue;
             }
             return Err(ComponentApprovalError::UnapprovedRequiredComponent {
@@ -311,6 +333,11 @@ pub(crate) fn validate_resource<R: Resource>(
                 required: component_name(world, required_id),
             });
         }
+    }
+    if !has_marker {
+        return Err(ComponentApprovalError::MissingResourceMarker {
+            resource: type_name::<R>(),
+        });
     }
     Ok(())
 }
@@ -339,23 +366,33 @@ impl ApprovedComponents {
             return Ok(());
         }
 
-        let invalid_explicit = B::get_component_ids(world.components()).find(|component_id| {
-            component_id.is_none_or(|component_id| {
-                component_id == self.identity || !self.approved.contains(&component_id)
-            })
-        });
-        if let Some(component_id) = invalid_explicit {
-            let Some(component_id) = component_id else {
-                return Err(ComponentApprovalError::UnapprovedBundleComponent {
-                    component: "unregistered Rust component type".to_owned(),
-                });
-            };
-            if component_id == self.identity {
-                return Err(ComponentApprovalError::RuntimeIdentityInBundle);
+        // Bevy panics when registering duplicate explicit components. Inspect
+        // them before registration, including nested bundles. A required
+        // default overridden by one explicit value is still valid. Successful
+        // validation is cached once per bundle type in this World.
+        {
+            let mut explicit = B::get_component_ids(world.components()).peekable();
+            let mut seen = HashSet::new();
+            while let Some(id) = explicit.next() {
+                let Some(id) = id else {
+                    return Err(ComponentApprovalError::UnapprovedBundleComponent {
+                        component: "unregistered Rust component type".to_owned(),
+                    });
+                };
+                if id == self.identity {
+                    return Err(ComponentApprovalError::RuntimeIdentityInBundle);
+                }
+                if !self.approved.contains(&id) {
+                    return Err(ComponentApprovalError::UnapprovedBundleComponent {
+                        component: component_name(world, id),
+                    });
+                }
+                if (!seen.is_empty() || explicit.peek().is_some()) && !seen.insert(id) {
+                    return Err(ComponentApprovalError::DuplicateBundleComponent {
+                        component: component_name(world, id),
+                    });
+                }
             }
-            return Err(ComponentApprovalError::UnapprovedBundleComponent {
-                component: component_name(world, component_id),
-            });
         }
 
         let invalid_contributed = world

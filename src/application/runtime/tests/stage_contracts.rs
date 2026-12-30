@@ -95,11 +95,12 @@ fn startup_cannot_read_frame_input() -> Result<(), Box<dyn Error>> {
     })?;
     application.add_system(Stage::Startup, startup_reads_frame_input);
 
-    let result = application.build_headless(world);
     assert!(matches!(
-        result,
+        application.build_headless(world),
         Err(super::RunnerBuildError::InitialWorld(
-            super::CandidateFailure::StartupSystem(_)
+            super::CandidateFailure::SystemSetup(
+                crate::system::SystemSetupError::UnavailableParameter { .. }
+            )
         ))
     ));
     Ok(())
@@ -115,11 +116,12 @@ fn startup_cannot_read_fixed_time() -> Result<(), Box<dyn Error>> {
     })?;
     application.add_system(Stage::Startup, startup_reads_fixed_time);
 
-    let result = application.build_headless(world);
     assert!(matches!(
-        result,
+        application.build_headless(world),
         Err(super::RunnerBuildError::InitialWorld(
-            super::CandidateFailure::StartupSystem(_)
+            super::CandidateFailure::SystemSetup(
+                crate::system::SystemSetupError::UnavailableParameter { .. }
+            )
         ))
     ));
     Ok(())
@@ -340,7 +342,8 @@ fn missing_fixed_snapshot_preflights_frame_publication() -> Result<(), Box<dyn E
 }
 
 #[test]
-fn missing_fixed_snapshot_restores_interpolation_capture() -> Result<(), Box<dyn Error>> {
+fn missing_fixed_snapshot_snaps_interpolation_after_tick_consumption() -> Result<(), Box<dyn Error>>
+{
     let mut application = Application::<TestAction>::new(AppConfig::default())?;
     application.approve_component::<Ball>()?;
     let camera = camera()?;
@@ -389,7 +392,7 @@ fn missing_fixed_snapshot_restores_interpolation_capture() -> Result<(), Box<dyn
         .world
         .get::<Transform2d>(entity.entity())
         .ok_or("ball transform should survive failed delivery")?;
-    assert_eq!(transform.previous_translation(), Vec2::new(3.0, 0.0));
+    assert_eq!(transform.previous_translation(), transform.translation());
     assert_eq!(transform.translation(), Vec2::new(7.0, 0.0));
     Ok(())
 }
@@ -404,21 +407,13 @@ fn fixed_update_cannot_read_frame_time() -> Result<(), Box<dyn Error>> {
     })?;
     application.add_system(Stage::FixedUpdate, fixed_reads_frame_time);
 
-    let mut runner = application.build_headless(world)?;
-    let outcome = runner.advance_frame(FrameRequest::new(
-        Duration::from_millis(17),
-        &[],
-        viewport()?,
-    ));
-    let FrameOutcome::Advanced(report) = outcome else {
-        panic!("bounded frame should be accepted");
-    };
     assert!(matches!(
-        report.failure(),
-        Some(FrameFailure::System {
-            stage: Stage::FixedUpdate,
-            ..
-        })
+        application.build_headless(world),
+        Err(super::RunnerBuildError::InitialWorld(
+            super::CandidateFailure::SystemSetup(
+                crate::system::SystemSetupError::UnavailableParameter { .. }
+            )
+        ))
     ));
     Ok(())
 }
@@ -433,21 +428,13 @@ fn fixed_update_cannot_read_frame_viewport() -> Result<(), Box<dyn Error>> {
     })?;
     application.add_system(Stage::FixedUpdate, fixed_reads_frame_viewport);
 
-    let mut runner = application.build_headless(world)?;
-    let outcome = runner.advance_frame(FrameRequest::new(
-        Duration::from_millis(17),
-        &[],
-        viewport()?,
-    ));
-    let FrameOutcome::Advanced(report) = outcome else {
-        panic!("bounded frame should be accepted");
-    };
     assert!(matches!(
-        report.failure(),
-        Some(FrameFailure::System {
-            stage: Stage::FixedUpdate,
-            ..
-        })
+        application.build_headless(world),
+        Err(super::RunnerBuildError::InitialWorld(
+            super::CandidateFailure::SystemSetup(
+                crate::system::SystemSetupError::UnavailableParameter { .. }
+            )
+        ))
     ));
     Ok(())
 }
@@ -462,17 +449,13 @@ fn frame_update_cannot_read_fixed_time() -> Result<(), Box<dyn Error>> {
     })?;
     application.add_system(Stage::FrameUpdate, frame_reads_fixed_time);
 
-    let mut runner = application.build_headless(world)?;
-    let outcome = runner.advance_frame(FrameRequest::new(Duration::ZERO, &[], viewport()?));
-    let FrameOutcome::Advanced(report) = outcome else {
-        panic!("bounded frame should be accepted");
-    };
     assert!(matches!(
-        report.failure(),
-        Some(FrameFailure::System {
-            stage: Stage::FrameUpdate,
-            ..
-        })
+        application.build_headless(world),
+        Err(super::RunnerBuildError::InitialWorld(
+            super::CandidateFailure::SystemSetup(
+                crate::system::SystemSetupError::UnavailableParameter { .. }
+            )
+        ))
     ));
     Ok(())
 }

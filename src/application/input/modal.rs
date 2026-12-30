@@ -20,7 +20,8 @@ pub struct RoutedKey<S> {
 /// this helper does not consume runtime snapshots or change pointer capture.
 /// Repeats and unmatched releases are suppressed. Scope changes cancel old
 /// presses and quarantine their keys until release, including same-frame changes.
-/// Store this in World state or explicitly cancel it on World replacement.
+/// Call [`Self::begin_frame`] before routing the current physical events,
+/// including when a persistent router moves to a replacement World.
 pub struct ModalKeyboard<S: Copy + Eq> {
     scope: S,
     held: [bool; SUPPORTED_PHYSICAL_KEY_COUNT],
@@ -35,6 +36,22 @@ impl<S: Copy + Eq> ModalKeyboard<S> {
             owners: [None; SUPPORTED_PHYSICAL_KEY_COUNT],
         }
     }
+    /// Cancels stale press ownership at a FrameUpdate delivery gap.
+    ///
+    /// Call once before [`super::FrameText::ordered`] each frame. An interrupted
+    /// frame may have missed a release, a focus change or a fresh press.
+    /// Keys still down before this batch are quarantined until release.
+    /// Keys released during the gap can start another gesture immediately.
+    /// An uninterrupted frame returns an empty list and preserves ownership.
+    pub fn begin_frame(&mut self, input: &super::FrameText<'_>) -> Vec<RoutedKey<S>> {
+        let Some(held) = input.resumed_keys() else {
+            return Vec::new();
+        };
+        let cancellations = self.cancel();
+        self.held = *held;
+        cancellations
+    }
+
     /// Returns the scope receiving fresh presses and semantic editor events.
     pub const fn scope(&self) -> S {
         self.scope

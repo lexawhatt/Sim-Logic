@@ -52,6 +52,8 @@ use crate::identity::{ApplicationId, TransitionIntentToken, WorldGeneration};
 
 /// Default maximum number of physical input events accepted in one frame and
 /// logical edges generated per frame or retained for the next FixedUpdate delivery.
+/// Binding changes can also cancel one hold per supported physical control.
+/// Those releases use separate bounded space so a small limit cannot block a reset.
 /// Frame-only wheel storage has the same limit; wheel events also count toward
 /// the physical event count, including zero displacements.
 pub const DEFAULT_INPUT_EVENT_LIMIT: usize = 1_024;
@@ -469,6 +471,7 @@ pub struct ActionEdge<A: Action> {
     action: A,
     state: ButtonState,
     intent: TransitionIntentToken,
+    delivery_start: u64,
     pointer: Option<PointerSample>,
     presented: Option<PresentedCamera>,
     control: InputControl,
@@ -477,6 +480,10 @@ pub struct ActionEdge<A: Action> {
 }
 
 impl<A: Action> ActionEdge<A> {
+    pub(crate) fn delivery(self) -> (WorldGeneration, u64) {
+        (self.intent.origin(), self.delivery_start)
+    }
+
     /// Returns the physical control associated with this occurrence, even if
     /// several controls share its action or its pointer position is unknown.
     /// The original value is preserved across frame and delayed fixed delivery.
@@ -539,6 +546,8 @@ impl<A: Action> ActionEdge<A> {
 /// events in that frame were processed.
 #[derive(Debug, Clone, Resource)]
 pub(crate) struct FrameInputState<A: Action> {
+    delivery: Option<(WorldGeneration, u64)>,
+    interrupted: bool,
     held: HashSet<A>,
     edges: Vec<ActionEdge<A>>,
     scrolls: Vec<PointerScrollEvent>,
@@ -575,6 +584,8 @@ impl<A: Action> FrameInputState<A> {
 
     pub(crate) fn empty() -> Self {
         Self {
+            delivery: None,
+            interrupted: false,
             held: HashSet::new(),
             edges: Vec::new(),
             scrolls: Vec::new(),
@@ -585,6 +596,8 @@ impl<A: Action> FrameInputState<A> {
     }
 
     pub(crate) fn clear_reusing_storage(&mut self) {
+        self.delivery = None;
+        self.interrupted = false;
         self.held.clear();
         self.edges.clear();
         self.scrolls.clear();
@@ -608,6 +621,17 @@ pub struct FrameInput<'w, A: Action> {
 }
 
 impl<A: Action> FrameInput<'_, A> {
+    pub(crate) fn delivery(&self) -> Option<(WorldGeneration, u64)> {
+        self.state.delivery
+    }
+
+    /// True on the first FrameUpdate after skipped or interrupted delivery
+    /// or a World replacement, even without new events. Clear temporary
+    /// gestures before processing this frame. False during other stages.
+    pub fn delivery_interrupted(&self) -> bool {
+        self.state.interrupted
+    }
+
     /// Iterates over wheel events in physical order, retaining fractional line
     /// or logical-pixel units and event-time pointers. Events are frame-only,
     /// even while paused, and a focus-loss frame has no wheel events.
@@ -618,7 +642,8 @@ impl<A: Action> FrameInput<'_, A> {
     /// Interleaves action edges and wheel occurrences in physical event order.
     /// Use this when a wheel changes the camera used to interpret nearby clicks.
     /// Synthesized cancellation releases retain their normal ordering. Each
-    /// queue has the input event limit; the merged view allocates no storage.
+    /// queue has the input event limit. Binding resets can additionally emit
+    /// one release per supported control. The merged view allocates no storage.
     pub fn events(&self) -> impl Iterator<Item = FrameInputEvent<A>> + '_ {
         scroll::ordered_events(&self.state.edges, &self.state.scrolls)
     }
@@ -776,7 +801,8 @@ impl<A: Action> FixedInputState<A> {
 /// Fixed edges survive frames with no fixed tick and are delivered to every
 /// system in the first later tick, without exposing mutable snapshot access.
 /// Their total retained count is bounded by the application's input event
-/// limit; a frame that would exceed it is rejected before input state changes.
+/// limit, plus at most one binding-reset cancellation per supported control.
+/// A frame that would exceed it is rejected before input state changes.
 #[derive(SystemParam)]
 pub struct FixedInput<'w, A: Action> {
     state: Res<'w, FixedInputState<A>>,
@@ -901,6 +927,12 @@ pub(crate) struct InputState<A: Action> {
     frame_scrolls: Vec<PointerScrollEvent>,
     fixed_edges: Vec<ActionEdge<A>>,
     next_occurrence: u64,
+    delivery: Option<(WorldGeneration, u64)>,
+    // Physical state before the first resumed batch, never its final state.
+    resumed_keys: Option<[bool; SUPPORTED_PHYSICAL_KEY_COUNT]>,
+    // One flag per occurrence issued in the current frame. Reused across
+    // transition batches so duplicate intents require no repeated queue scans.
+    consumed: Vec<bool>,
 }
 
 impl<A: Action> InputState<A> {
@@ -914,20 +946,27 @@ impl<A: Action> InputState<A> {
 
         let mut held_action_counts = HashMap::new();
         let mut frame_edges = Vec::new();
+        let mut consumed = Vec::new();
         let mut frame_scrolls = Vec::new();
         let mut fixed_edges = Vec::new();
         let held_capacity = SUPPORTED_PHYSICAL_KEY_COUNT + ALL_MOUSE_BUTTONS.len();
+        let edge_capacity = event_limit
+            .checked_add(held_capacity)
+            .ok_or(InputCollectionError::StorageAllocationFailed { limit: event_limit })?;
+        consumed
+            .try_reserve(edge_capacity)
+            .map_err(|_| InputCollectionError::StorageAllocationFailed { limit: event_limit })?;
         held_action_counts
             .try_reserve(held_capacity)
             .map_err(|_| InputCollectionError::StorageAllocationFailed { limit: event_limit })?;
         frame_edges
-            .try_reserve(event_limit)
+            .try_reserve(edge_capacity)
             .map_err(|_| InputCollectionError::StorageAllocationFailed { limit: event_limit })?;
         frame_scrolls
             .try_reserve(event_limit)
             .map_err(|_| InputCollectionError::StorageAllocationFailed { limit: event_limit })?;
         fixed_edges
-            .try_reserve(event_limit)
+            .try_reserve(edge_capacity)
             .map_err(|_| InputCollectionError::StorageAllocationFailed { limit: event_limit })?;
 
         Ok(Self {
@@ -944,6 +983,9 @@ impl<A: Action> InputState<A> {
             frame_scrolls,
             fixed_edges,
             next_occurrence: 0,
+            delivery: None,
+            resumed_keys: None,
+            consumed,
         })
     }
 
@@ -994,6 +1036,13 @@ impl<A: Action> InputState<A> {
             return Err(InputCollectionError::OccurrenceIdentityExhausted);
         }
 
+        self.resumed_keys = None;
+        if self.delivery.is_none_or(|(world, _)| world != origin) {
+            self.delivery = Some((origin, frame));
+            if frame != 0 {
+                self.resumed_keys = Some(self.routing.down_keys());
+            }
+        }
         self.frame_edges.clear();
         self.frame_scrolls.clear();
         self.relative_motion = relative_motion;
@@ -1058,6 +1107,15 @@ impl<A: Action> InputState<A> {
         Ok(report)
     }
 
+    pub(crate) fn needs_binding_acknowledgement(&self, controls: &BindingControls<A>) -> bool {
+        controls.pending.is_some()
+            || if self.focus_lost {
+                controls.capturing || controls.captured.is_some()
+            } else {
+                controls.captured.is_none() && self.routing.captured.is_some()
+            }
+    }
+
     pub(crate) fn acknowledge_bindings(&self, controls: &mut BindingControls<A>) {
         controls.pending = None;
         if self.focus_lost {
@@ -1102,6 +1160,7 @@ impl<A: Action> InputState<A> {
             held_keys.fill(false);
             held_mouse.fill(false);
         }
+        let binding_releases = report.logical_edges;
         for event in events {
             if !route.deliver(*event) {
                 continue;
@@ -1149,21 +1208,29 @@ impl<A: Action> InputState<A> {
             }
         }
 
-        if report.logical_edges > self.event_limit {
+        let incoming = report.logical_edges - binding_releases;
+        if incoming > self.event_limit {
             return Err(InputCollectionError::FrameEdgeLimitExceeded {
                 limit: self.event_limit,
-                incoming: report.logical_edges,
+                incoming,
             });
         }
 
-        if !reset
-            && !paused
-            && report.logical_edges > self.event_limit.saturating_sub(self.fixed_edges.len())
-        {
+        // A reset discards the old queue and prefixes the new queue with
+        // cancellations. Later physical events retain their full own budget.
+        let retained = if reset || paused || incoming == 0 {
+            0
+        } else {
+            self.fixed_edges.len()
+                - self.fixed_edges.partition_point(|edge| {
+                    edge.cancellation == Some(InputCancellationReason::BindingsChanged)
+                })
+        };
+        if incoming > self.event_limit.saturating_sub(retained) {
             return Err(InputCollectionError::RetainedFixedEdgeLimitExceeded {
                 limit: self.event_limit,
-                retained: self.fixed_edges.len(),
-                incoming: report.logical_edges,
+                retained,
+                incoming,
             });
         }
 
@@ -1184,8 +1251,20 @@ impl<A: Action> InputState<A> {
         snapshot
     }
 
+    pub(crate) fn copy_text_snapshot_into(
+        &self,
+        target: &mut TextFrameState,
+        events: &[InputEvent],
+        text: &[TextEvent],
+    ) {
+        target.resumed_keys = self.resumed_keys;
+        target.fill(events, text);
+    }
+
     pub(crate) fn copy_frame_snapshot_into(&self, target: &mut FrameInputState<A>) {
         target.replace_from(&self.held_action_counts, &self.frame_edges);
+        target.delivery = self.delivery;
+        target.interrupted = self.resumed_keys.is_some();
         target.scrolls.clear();
         target.scrolls.extend_from_slice(&self.frame_scrolls);
         target.pointer = self.pointer;
@@ -1207,26 +1286,59 @@ impl<A: Action> InputState<A> {
         self.fixed_edges.clear();
     }
 
-    pub(crate) fn consume_token_occurrence(&mut self, token: TransitionIntentToken) -> bool {
-        let was_live = self.token_is_live(token);
-        self.frame_edges.retain(|edge| edge.intent != token);
-        self.fixed_edges.retain(|edge| edge.intent != token);
-        was_live
+    /// Only current FrameUpdate occurrences can retire their pending fixed
+    /// copies. A stale token may still be live in the *other* queue. Validate
+    /// all occurrences first, then compact each queue once, preserving order.
+    pub(crate) fn consume_frame_tokens(
+        &mut self,
+        tokens: impl IntoIterator<Item = TransitionIntentToken>,
+    ) {
+        let Some(first) = self
+            .frame_edges
+            .first()
+            .map(|edge| edge.intent.occurrence())
+        else {
+            return;
+        };
+        let offset = |token: TransitionIntentToken| {
+            usize::try_from(token.occurrence().checked_sub(first)?).ok()
+        };
+        self.consumed.clear();
+        for token in tokens {
+            let Some(index) = offset(token) else { continue };
+            if self
+                .frame_edges
+                .get(index)
+                .is_some_and(|edge| edge.intent == token)
+            {
+                self.consumed.resize(self.frame_edges.len(), false);
+                self.consumed[index] = true;
+            }
+        }
+        if !self.consumed.is_empty() {
+            let keep = |edge: &ActionEdge<A>| {
+                offset(edge.intent).is_none_or(|i| self.consumed.get(i) != Some(&true))
+            };
+            self.frame_edges.retain(keep);
+            self.fixed_edges.retain(keep);
+        }
     }
 
+    #[cfg(test)]
     pub(crate) fn token_is_live(&self, token: TransitionIntentToken) -> bool {
-        self.frame_edges
-            .iter()
-            .chain(&self.fixed_edges)
-            .any(|edge| edge.intent == token)
+        self.token_is_live_in_frame(token) || self.token_is_live_in_fixed(token)
     }
 
     pub(crate) fn token_is_live_in_frame(&self, token: TransitionIntentToken) -> bool {
-        self.frame_edges.iter().any(|edge| edge.intent == token)
+        token_position(&self.frame_edges, token)
     }
 
     pub(crate) fn token_is_live_in_fixed(&self, token: TransitionIntentToken) -> bool {
-        self.fixed_edges.iter().any(|edge| edge.intent == token)
+        token_position(&self.fixed_edges, token)
+    }
+
+    pub(crate) fn interrupt_frame_delivery(&mut self) {
+        self.delivery = None;
     }
 
     pub(crate) fn clear_world_edges(&mut self) {
@@ -1271,6 +1383,7 @@ impl<A: Action> InputState<A> {
         // occurrence space, including every pointer-leave or focus-loss release.
         self.next_occurrence += 1;
         let edge = ActionEdge {
+            delivery_start: self.delivery.map_or(delivery.frame, |(_, start)| start),
             presented: pointer.and(delivery.presented),
             action,
             state,
@@ -1307,6 +1420,13 @@ impl<A: Action> InputState<A> {
             }
         }
     }
+}
+
+// Input collection appends in occurrence order and retirement retains order.
+fn token_position<A: Action>(edges: &[ActionEdge<A>], token: TransitionIntentToken) -> bool {
+    edges
+        .binary_search_by_key(&token.occurrence(), |edge| edge.intent.occurrence())
+        .is_ok_and(|index| edges[index].intent == token)
 }
 
 fn cancellation_reason(event: InputEvent) -> InputCancellationReason {
@@ -2388,7 +2508,7 @@ mod tests {
             panic!("press edge should exist");
         };
 
-        assert!(input.consume_token_occurrence(edge.intent()));
+        input.consume_frame_tokens([edge.intent()]);
         assert!(!input.token_is_live(edge.intent()));
         assert_eq!(input.frame_input().pressed(TestAction::Enter).count(), 0);
         assert_eq!(input.fixed_input().pressed(TestAction::Enter).count(), 0);

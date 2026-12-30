@@ -401,7 +401,7 @@ fn one_cached_asset_survives_successful_and_failed_world_replacement() -> LogicR
             .ok_or("pixels")?
             .pixels()
             .as_ptr();
-        advance(
+        let _ = advance(
             &mut runner,
             Duration::ZERO,
             &[InputEvent::key(

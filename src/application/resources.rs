@@ -20,7 +20,7 @@ use bevy_ecs::{
     world::World,
 };
 
-use crate::system::Stage;
+use crate::system::SystemLocation;
 
 /// Failure while registering Application-owned state before startup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,8 +156,7 @@ struct Registration {
 struct Requirement {
     type_id: TypeId,
     type_name: &'static str,
-    stage: Stage,
-    system: &'static str,
+    location: SystemLocation,
 }
 
 /// Frozen type registry and transfer plan for Application Resources.
@@ -199,7 +198,7 @@ impl ApplicationResourceRegistry {
         Ok(())
     }
 
-    pub(crate) fn require<T: Send + Sync + 'static>(&mut self, stage: Stage, system: &'static str) {
+    pub(crate) fn require<T: Send + Sync + 'static>(&mut self, location: SystemLocation) {
         let type_id = TypeId::of::<T>();
         if self
             .requirements
@@ -209,13 +208,12 @@ impl ApplicationResourceRegistry {
             self.requirements.push(Requirement {
                 type_id,
                 type_name: std::any::type_name::<T>(),
-                stage,
-                system,
+                location,
             });
         }
     }
 
-    pub(crate) fn first_missing_requirement(&self) -> Option<(&'static str, Stage, &'static str)> {
+    pub(crate) fn first_missing_requirement(&self) -> Option<(&'static str, SystemLocation)> {
         self.requirements
             .iter()
             .find(|requirement| {
@@ -223,7 +221,7 @@ impl ApplicationResourceRegistry {
                     .iter()
                     .all(|registration| registration.type_id != requirement.type_id)
             })
-            .map(|requirement| (requirement.type_name, requirement.stage, requirement.system))
+            .map(|requirement| (requirement.type_name, requirement.location))
     }
 
     pub(crate) fn install_initial(&mut self, world: &mut World) -> bool {

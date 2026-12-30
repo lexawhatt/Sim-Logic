@@ -1,6 +1,6 @@
 //! Sequential, per-World System construction and execution.
 
-use std::{error::Error, fmt, marker::PhantomData, sync::Arc};
+use std::{error::Error, fmt, marker::PhantomData};
 
 use bevy_ecs::{
     component::{Component, Mutable},
@@ -12,9 +12,9 @@ use bevy_ecs::{
 
 use crate::{
     collision::{CircleOverlapEntities, RectangleOverlapEntities},
-    commands::LogicCommands,
+    commands::{CommandEnqueueError, CommandQueue, LogicCommands},
     events::{EventReader, EventRegistry, EventWriter, WorldEvent, event_stage_failure},
-    identity::LogicEntityRef,
+    identity::{LogicEntityRef, WorldFactoryId},
     input::{Action, FixedInput, FrameInput},
     query::{Query, Single},
     render::FrameViewport,
@@ -22,6 +22,10 @@ use crate::{
     time::{FixedTime, FrameTime},
     visual::{ActiveCamera2d, Transform2d},
 };
+
+#[path = "system/parameters.rs"]
+mod parameters;
+pub use parameters::{ParameterKind, SystemLocation, SystemParameter, SystemRegistration};
 
 mod supported {
     use crate::{events::EventRegistry, resources::ApplicationResourceRegistry};
@@ -32,27 +36,19 @@ mod supported {
         fn register_events(_registry: &mut EventRegistry) {}
         fn register_application_resources(
             _registry: &mut ApplicationResourceRegistry,
-            _stage: super::Stage,
-            _system: &'static str,
+            _location: super::SystemLocation,
         ) {
         }
-        fn writes_events() -> bool {
-            false
-        }
-        fn uses_application_resources() -> bool {
-            false
-        }
+        fn parameter() -> super::SystemParameter;
     }
     #[allow(private_interfaces)]
     pub trait Tuple {
         fn register_events(registry: &mut EventRegistry);
         fn register_application_resources(
             registry: &mut ApplicationResourceRegistry,
-            stage: super::Stage,
-            system: &'static str,
+            location: super::SystemLocation,
         );
-        fn writes_events() -> bool;
-        fn uses_application_resources() -> bool;
+        fn parameters() -> Box<[super::SystemParameter]>;
     }
 }
 
@@ -115,17 +111,39 @@ where
     D: QueryData + supported::QueryData,
     F: QueryFilter,
 {
+    fn parameter() -> SystemParameter {
+        SystemParameter::new::<Self>(ParameterKind::Query, !D::IS_READ_ONLY)
+    }
 }
 impl<D, F> supported::Param for Single<'_, '_, D, F>
 where
     D: bevy_ecs::query::IterQueryData + supported::QueryData,
     F: QueryFilter,
 {
+    fn parameter() -> SystemParameter {
+        SystemParameter::new::<Self>(ParameterKind::Query, !D::IS_READ_ONLY)
+    }
 }
-impl<R: Resource> supported::Param for Res<'_, R> {}
-impl<R: Resource<Mutability = Mutable>> supported::Param for ResMut<'_, R> {}
-impl<R: Resource> supported::Param for Option<Res<'_, R>> {}
-impl<R: Resource<Mutability = Mutable>> supported::Param for Option<ResMut<'_, R>> {}
+impl<R: Resource> supported::Param for Res<'_, R> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::resource::<Self, R>(false, false)
+    }
+}
+impl<R: Resource<Mutability = Mutable>> supported::Param for ResMut<'_, R> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::resource::<Self, R>(true, false)
+    }
+}
+impl<R: Resource> supported::Param for Option<Res<'_, R>> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::resource::<Self, R>(false, true)
+    }
+}
+impl<R: Resource<Mutability = Mutable>> supported::Param for Option<ResMut<'_, R>> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::resource::<Self, R>(true, true)
+    }
+}
 #[allow(
     private_interfaces,
     reason = "this implementation registers a private resource requirement through a sealed hook"
@@ -133,14 +151,13 @@ impl<R: Resource<Mutability = Mutable>> supported::Param for Option<ResMut<'_, R
 impl<T: Send + Sync + 'static> supported::Param for AppRes<'_, T> {
     fn register_application_resources(
         registry: &mut ApplicationResourceRegistry,
-        stage: Stage,
-        system: &'static str,
+        location: SystemLocation,
     ) {
-        registry.require::<T>(stage, system);
+        registry.require::<T>(location);
     }
 
-    fn uses_application_resources() -> bool {
-        true
+    fn parameter() -> SystemParameter {
+        SystemParameter::typed::<Self, T>(ParameterKind::ApplicationResource, false)
     }
 }
 #[allow(
@@ -150,25 +167,60 @@ impl<T: Send + Sync + 'static> supported::Param for AppRes<'_, T> {
 impl<T: Send + Sync + 'static> supported::Param for AppResMut<'_, T> {
     fn register_application_resources(
         registry: &mut ApplicationResourceRegistry,
-        stage: Stage,
-        system: &'static str,
+        location: SystemLocation,
     ) {
-        registry.require::<T>(stage, system);
+        registry.require::<T>(location);
     }
 
-    fn uses_application_resources() -> bool {
-        true
+    fn parameter() -> SystemParameter {
+        SystemParameter::typed::<Self, T>(ParameterKind::ApplicationResource, true)
     }
 }
-impl supported::Param for crate::input::FrameText<'_> {}
-impl<A: Action> supported::Param for FrameInput<'_, A> {}
-impl<A: Action> supported::Param for FixedInput<'_, A> {}
-impl<F: QueryFilter> supported::Param for CircleOverlapEntities<'_, '_, F> {}
-impl<F: QueryFilter> supported::Param for RectangleOverlapEntities<'_, '_, F> {}
-impl supported::Param for FrameTime<'_> {}
-impl supported::Param for FixedTime<'_> {}
-impl supported::Param for FrameViewport<'_> {}
-impl supported::Param for LogicCommands<'_> {}
+impl supported::Param for crate::input::FrameText<'_> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::new::<Self>(ParameterKind::Text, false)
+    }
+}
+impl<A: Action> supported::Param for FrameInput<'_, A> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::typed::<Self, A>(ParameterKind::Input, false)
+    }
+}
+impl<A: Action> supported::Param for FixedInput<'_, A> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::typed::<Self, A>(ParameterKind::Input, false)
+    }
+}
+impl<F: QueryFilter> supported::Param for CircleOverlapEntities<'_, '_, F> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::new::<Self>(ParameterKind::Query, false)
+    }
+}
+impl<F: QueryFilter> supported::Param for RectangleOverlapEntities<'_, '_, F> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::new::<Self>(ParameterKind::Query, false)
+    }
+}
+impl supported::Param for FrameTime<'_> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::new::<Self>(ParameterKind::FrameTime, false)
+    }
+}
+impl supported::Param for FixedTime<'_> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::new::<Self>(ParameterKind::FixedTime, false)
+    }
+}
+impl supported::Param for FrameViewport<'_> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::new::<Self>(ParameterKind::Viewport, false)
+    }
+}
+impl supported::Param for LogicCommands<'_> {
+    fn parameter() -> SystemParameter {
+        SystemParameter::new::<Self>(ParameterKind::Commands, true)
+    }
+}
 #[allow(
     private_interfaces,
     reason = "this implementation registers events through a sealed private hook"
@@ -178,8 +230,8 @@ impl<E: WorldEvent> supported::Param for EventWriter<'_, E> {
         registry.register::<E>();
     }
 
-    fn writes_events() -> bool {
-        true
+    fn parameter() -> SystemParameter {
+        SystemParameter::typed::<Self, E>(ParameterKind::Event, true)
     }
 }
 #[allow(
@@ -189,6 +241,9 @@ impl<E: WorldEvent> supported::Param for EventWriter<'_, E> {
 impl<E: WorldEvent> supported::Param for EventReader<'_, E> {
     fn register_events(registry: &mut EventRegistry) {
         registry.register::<E>();
+    }
+    fn parameter() -> SystemParameter {
+        SystemParameter::typed::<Self, E>(ParameterKind::Event, false)
     }
 }
 
@@ -201,17 +256,12 @@ impl supported::Tuple for () {
 
     fn register_application_resources(
         _registry: &mut ApplicationResourceRegistry,
-        _stage: Stage,
-        _system: &'static str,
+        _location: SystemLocation,
     ) {
     }
 
-    fn writes_events() -> bool {
-        false
-    }
-
-    fn uses_application_resources() -> bool {
-        false
+    fn parameters() -> Box<[SystemParameter]> {
+        Box::new([])
     }
 }
 
@@ -231,22 +281,16 @@ macro_rules! impl_supported_param_tuple {
 
             fn register_application_resources(
                 registry: &mut ApplicationResourceRegistry,
-                stage: Stage,
-                system: &'static str,
+                location: SystemLocation,
             ) {
                 $(<$parameter as supported::Param>::register_application_resources(
                     registry,
-                    stage,
-                    system,
+                    location,
                 );)+
             }
 
-            fn writes_events() -> bool {
-                false $(|| <$parameter as supported::Param>::writes_events())+
-            }
-
-            fn uses_application_resources() -> bool {
-                false $(|| <$parameter as supported::Param>::uses_application_resources())+
+            fn parameters() -> Box<[SystemParameter]> {
+                Box::new([$(<$parameter as supported::Param>::parameter(),)+])
             }
         }
     };
@@ -279,10 +323,9 @@ pub(crate) fn register_system_events<P: SupportedSystemParamTuple>(registry: &mu
 
 pub(crate) fn register_system_application_resources<P: SupportedSystemParamTuple>(
     registry: &mut ApplicationResourceRegistry,
-    stage: Stage,
-    system: &'static str,
+    location: SystemLocation,
 ) {
-    <P as supported::Tuple>::register_application_resources(registry, stage, system);
+    <P as supported::Tuple>::register_application_resources(registry, location);
 }
 
 /// A user-facing System stage in the first Sim;Logic execution model.
@@ -300,6 +343,48 @@ pub enum Stage {
 /// A System cannot participate in Sim;Logic's managed schedule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SystemSetupError {
+    /// A scoped registration used a foreign or unknown factory handle.
+    InvalidFactory {
+        /// Rejected handle. The schedule remains unchanged.
+        factory: WorldFactoryId,
+    },
+    /// Input uses a different action enum from the enclosing Application.
+    ActionMismatch {
+        /// Position of the invalid System.
+        location: SystemLocation,
+        /// Application action type.
+        expected: &'static str,
+        /// Action type used in the input parameter.
+        actual: &'static str,
+    },
+    /// A runtime parameter is unavailable during the requested stage.
+    UnavailableParameter {
+        /// Position of the invalid System.
+        location: SystemLocation,
+        /// Rust type of the unavailable parameter.
+        parameter: &'static str,
+    },
+    /// Two arguments borrow the same resource, event channel or command queue
+    /// and one requires exclusive access.
+    AccessConflict {
+        /// Position of the invalid System.
+        location: SystemLocation,
+        /// Which storage is shared.
+        kind: ParameterKind,
+        /// Earlier parameter type.
+        first: &'static str,
+        /// Later parameter type.
+        second: &'static str,
+    },
+    /// An isolated candidate lacks a required World Resource.
+    MissingWorldResource {
+        /// Position of the System and actual candidate factory.
+        location: SystemLocation,
+        /// Candidate factory's diagnostic name.
+        world_name: String,
+        /// Rust type of the missing Resource.
+        resource: &'static str,
+    },
     /// The System owns a Bevy deferred buffer such as `bevy_ecs::Commands`.
     Deferred {
         /// Bevy's diagnostic System name.
@@ -313,18 +398,24 @@ pub enum SystemSetupError {
     /// A System requests write access to interpolation-owned transforms in
     /// FrameUpdate.
     FrameTransformWrite {
-        /// Bevy's diagnostic System name.
+        /// Original stage index and World for this diagnostic.
+        location: SystemLocation,
+        /// Rust System name, also available as `location.system`.
         system: String,
     },
     /// A System requests write access to the interpolation-owned camera in
     /// FrameUpdate.
     FrameCameraWrite {
-        /// Bevy's diagnostic System name.
+        /// Original stage index and World for this diagnostic.
+        location: SystemLocation,
+        /// Rust System name, also available as `location.system`.
         system: String,
     },
     /// Startup requested live Application state while its World was provisional.
     StartupApplicationResourceAccess {
-        /// Bevy's diagnostic System name.
+        /// Original stage index and World for this diagnostic.
+        location: SystemLocation,
+        /// Rust System name, also available as `location.system`.
         system: String,
     },
 }
@@ -332,6 +423,48 @@ pub enum SystemSetupError {
 impl fmt::Display for SystemSetupError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidFactory { .. } => formatter
+                .write_str("System scope must be a World factory registered on this Application"),
+            Self::ActionMismatch {
+                location,
+                expected,
+                actual,
+            } => write!(
+                formatter,
+                "{location} uses input for `{actual}`. This Application expects `{expected}`"
+            ),
+            Self::UnavailableParameter {
+                location,
+                parameter,
+            } => write!(
+                formatter,
+                "{location} cannot use `{parameter}` in this stage"
+            ),
+            Self::AccessConflict {
+                location,
+                kind,
+                first,
+                second,
+            } => {
+                let advice = match kind {
+                    ParameterKind::WorldResource => "use a single ResMut parameter",
+                    ParameterKind::ApplicationResource => "use a single AppResMut parameter",
+                    ParameterKind::Event => "use EventWriter::iter to read the channel",
+                    _ => "use a single Commands parameter",
+                };
+                write!(
+                    formatter,
+                    "{location} has conflicting access through `{first}` and `{second}`, {advice}"
+                )
+            }
+            Self::MissingWorldResource {
+                location,
+                world_name,
+                resource,
+            } => write!(
+                formatter,
+                "{location} (`{world_name}`) requires missing World Resource `{resource}`. Insert it, scope the System or request optional access"
+            ),
             Self::Deferred { system } => write!(
                 formatter,
                 "system `{system}` uses a deferred Bevy buffer; use Sim;Logic Commands"
@@ -340,17 +473,16 @@ impl fmt::Display for SystemSetupError {
                 formatter,
                 "system `{system}` requests exclusive World access, which bypasses Sim;Logic"
             ),
-            Self::FrameTransformWrite { system } => write!(
+            Self::FrameTransformWrite { location, .. } => {
+                write!(formatter, "{location} requests mutable Transform2d access")
+            }
+            Self::FrameCameraWrite { location, .. } => write!(
                 formatter,
-                "FrameUpdate system `{system}` requests mutable Transform2d access"
+                "{location} requests mutable ActiveCamera2d access"
             ),
-            Self::FrameCameraWrite { system } => write!(
+            Self::StartupApplicationResourceAccess { location, .. } => write!(
                 formatter,
-                "FrameUpdate system `{system}` requests mutable ActiveCamera2d access"
-            ),
-            Self::StartupApplicationResourceAccess { system } => write!(
-                formatter,
-                "Startup system `{system}` requests an Application Resource; candidate Startup is isolated from live Application state"
+                "{location} requests an Application Resource. Candidate Startup is isolated from live Application state"
             ),
         }
     }
@@ -358,17 +490,69 @@ impl fmt::Display for SystemSetupError {
 
 impl Error for SystemSetupError {}
 
+/// Where a managed System stopped. Use this to handle a failure independently
+/// of Rust diagnostic wording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemFailureKind {
+    /// The ECS could not execute the System, for example a Single query failed.
+    Execution,
+    /// A fallible System returned Err.
+    ReturnedError,
+    /// A typed event send failed and the System did not return its own error.
+    EventDelivery,
+    /// The runtime could not read stage diagnostics.
+    RuntimeInvariant,
+}
+
 /// A typed failure returned while running one managed System.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemRunFailure {
-    system: String,
+    kind: SystemFailureKind,
+    location: SystemLocation,
     reason: String,
+    first_command_error: Option<CommandEnqueueError>,
 }
 
 impl SystemRunFailure {
-    /// Returns Bevy's diagnostic name for the failed System.
+    fn capture(
+        world: &World,
+        location: SystemLocation,
+        kind: SystemFailureKind,
+        reason: String,
+    ) -> Self {
+        // A System failure takes precedence over command validation. Preserve
+        // the earlier rejection before the barrier discards the entire batch.
+        Self {
+            kind,
+            location,
+            reason,
+            first_command_error: world
+                .get_resource::<CommandQueue>()
+                .and_then(CommandQueue::first_enqueue_error),
+        }
+    }
+
+    /// Returns the first command limit or reservation failure in this stage,
+    /// even if an earlier System ignored it and a later one aborted. The
+    /// primary failure is still reported by [`Self::kind`] and [`Self::reason`].
+    /// Unavailable Startup controls and intent issuance do not reject a batch.
+    pub const fn first_command_error(&self) -> Option<CommandEnqueueError> {
+        self.first_command_error
+    }
+
+    /// Distinguishes a user-returned error, execution failure and event failure.
+    pub const fn kind(&self) -> SystemFailureKind {
+        self.kind
+    }
+
+    /// Returns the Rust type name of the failed System.
     pub fn system(&self) -> &str {
-        &self.system
+        self.location.system
+    }
+
+    /// Identifies the stage, registration index and executing World.
+    pub const fn location(&self) -> SystemLocation {
+        self.location
     }
 
     /// Returns the parameter-validation, execution, or user-returned failure text.
@@ -381,8 +565,8 @@ impl fmt::Display for SystemRunFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "system `{}` could not run: {}",
-            self.system, self.reason
+            "{} could not run: {}",
+            self.location, self.reason
         )
     }
 }
@@ -402,14 +586,10 @@ fn returned_system<E: fmt::Display>(result: Result<(), E>) -> ManagedSystemOutco
 
 trait RecreateSystem: Send + Sync + 'static {
     fn create(&self) -> ManagedBoxedSystem;
-    fn diagnostic_name(&self) -> &'static str;
-    fn writes_events(&self) -> bool;
-    fn uses_application_resources(&self) -> bool;
 }
 
 struct ClonedSystemFactory<S, FunctionMarker> {
     template: S,
-    diagnostic_name: &'static str,
     marker: PhantomData<fn() -> FunctionMarker>,
 }
 
@@ -425,23 +605,10 @@ where
         );
         Box::new(IntoSystem::into_system(system.map(completed_system)))
     }
-
-    fn diagnostic_name(&self) -> &'static str {
-        self.diagnostic_name
-    }
-
-    fn writes_events(&self) -> bool {
-        <S::Param as supported::Tuple>::writes_events()
-    }
-
-    fn uses_application_resources(&self) -> bool {
-        <S::Param as supported::Tuple>::uses_application_resources()
-    }
 }
 
 struct FallibleClonedSystemFactory<S, FunctionMarker, E> {
     template: S,
-    diagnostic_name: &'static str,
     marker: PhantomData<fn() -> (FunctionMarker, E)>,
 }
 
@@ -463,48 +630,38 @@ where
             );
         Box::new(IntoSystem::into_system(system.map(returned_system::<E>)))
     }
-
-    fn diagnostic_name(&self) -> &'static str {
-        self.diagnostic_name
-    }
-
-    fn writes_events(&self) -> bool {
-        <S::Param as supported::Tuple>::writes_events()
-    }
-
-    fn uses_application_resources(&self) -> bool {
-        <S::Param as supported::Tuple>::uses_application_resources()
-    }
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(crate) struct StageFactories {
-    factories: Vec<Arc<dyn RecreateSystem>>,
+    factories: Vec<(SystemRegistration, Box<dyn RecreateSystem>)>,
 }
 
 impl StageFactories {
-    pub(crate) fn first_application_resource_system(&self) -> Option<String> {
-        self.factories
-            .iter()
-            .find(|factory| factory.uses_application_resources())
-            .map(|factory| factory.diagnostic_name().to_owned())
+    pub(crate) fn schedule(&self) -> impl ExactSizeIterator<Item = &SystemRegistration> {
+        self.factories.iter().map(|(info, _)| info)
     }
 
-    pub(crate) fn add<FunctionMarker, S>(&mut self, system: S)
+    pub(crate) fn push<FunctionMarker, S>(&mut self, registration: SystemRegistration, system: S)
     where
         S: SystemParamFunction<FunctionMarker, In = (), Out = ()> + Clone + Send + Sync + 'static,
         S::Param: SupportedSystemParamTuple,
         FunctionMarker: 'static,
     {
-        self.factories.push(Arc::new(ClonedSystemFactory {
-            template: system,
-            diagnostic_name: std::any::type_name::<S>(),
-            marker: PhantomData,
-        }));
+        self.factories.push((
+            registration,
+            Box::new(ClonedSystemFactory {
+                template: system,
+                marker: PhantomData,
+            }),
+        ));
     }
 
-    pub(crate) fn add_fallible<FunctionMarker, S, E>(&mut self, system: S)
-    where
+    pub(crate) fn push_fallible<FunctionMarker, S, E>(
+        &mut self,
+        registration: SystemRegistration,
+        system: S,
+    ) where
         S: SystemParamFunction<FunctionMarker, In = (), Out = Result<(), E>>
             + Clone
             + Send
@@ -514,34 +671,61 @@ impl StageFactories {
         FunctionMarker: 'static,
         E: fmt::Display + 'static,
     {
-        self.factories.push(Arc::new(FallibleClonedSystemFactory {
-            template: system,
-            diagnostic_name: std::any::type_name::<S>(),
-            marker: PhantomData,
-        }));
+        self.factories.push((
+            registration,
+            Box::new(FallibleClonedSystemFactory {
+                template: system,
+                marker: PhantomData,
+            }),
+        ));
     }
 
-    pub(crate) fn instantiate(
+    pub(crate) fn check_resources(
+        &self,
+        world: &World,
+        factory: WorldFactoryId,
+        name: &str,
+    ) -> Result<(), SystemSetupError> {
+        for registration in self
+            .schedule()
+            .filter(|entry| entry.applies_to(Some(factory)))
+        {
+            registration.check_resources(world, factory, name)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn instantiate_for(
         &self,
         world: &mut World,
         stage: Stage,
+        scope: Option<WorldFactoryId>,
     ) -> Result<SequentialStage, SystemSetupError> {
-        let mut systems = Vec::with_capacity(self.factories.len());
-
-        for factory in &self.factories {
-            let mut system = factory.create();
-            let writes_events = factory.writes_events();
-            let name = system.name().to_string();
-
-            if stage == Stage::Startup && factory.uses_application_resources() {
-                return Err(SystemSetupError::StartupApplicationResourceAccess { system: name });
+        let mut systems = Vec::new();
+        for (registration, factory) in &self.factories {
+            if !registration.applies_to(scope) {
+                continue;
             }
+            let mut system = factory.create();
+            let writes_events = registration
+                .parameters
+                .iter()
+                .any(|parameter| parameter.kind == ParameterKind::Event && parameter.mutable);
+            let location = SystemLocation {
+                stage,
+                world: scope,
+                ..registration.location
+            };
 
             if system.has_deferred() {
-                return Err(SystemSetupError::Deferred { system: name });
+                return Err(SystemSetupError::Deferred {
+                    system: location.system.to_owned(),
+                });
             }
             if system.is_exclusive() {
-                return Err(SystemSetupError::Exclusive { system: name });
+                return Err(SystemSetupError::Exclusive {
+                    system: location.system.to_owned(),
+                });
             }
 
             let access = system.initialize(world);
@@ -550,18 +734,24 @@ impl StageFactories {
                     .component_id::<Transform2d>()
                     .is_some_and(|component| access.combined_access().has_write(component))
             {
-                return Err(SystemSetupError::FrameTransformWrite { system: name });
+                return Err(SystemSetupError::FrameTransformWrite {
+                    location,
+                    system: location.system.to_owned(),
+                });
             }
             if stage == Stage::FrameUpdate
                 && world
                     .component_id::<ActiveCamera2d>()
                     .is_some_and(|component| access.combined_access().has_write(component))
             {
-                return Err(SystemSetupError::FrameCameraWrite { system: name });
+                return Err(SystemSetupError::FrameCameraWrite {
+                    location,
+                    system: location.system.to_owned(),
+                });
             }
 
             systems.push(ManagedSystem {
-                name,
+                location,
                 system,
                 writes_events,
             });
@@ -575,13 +765,14 @@ impl StageFactories {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct SequentialStage {
     systems: Vec<ManagedSystem>,
     writes_events: bool,
 }
 
 struct ManagedSystem {
-    name: String,
+    location: SystemLocation,
     system: ManagedBoxedSystem,
     writes_events: bool,
 }
@@ -600,35 +791,87 @@ impl SequentialStage {
             let outcome = managed
                 .system
                 .run_without_applying_deferred((), world)
-                .map_err(|error| SystemRunFailure {
-                    system: managed.name.clone(),
-                    reason: error.to_string(),
+                .map_err(|error| {
+                    SystemRunFailure::capture(
+                        world,
+                        managed.location,
+                        SystemFailureKind::Execution,
+                        error.to_string(),
+                    )
                 })?;
-            outcome.map_err(|reason| SystemRunFailure {
-                system: managed.name.clone(),
-                reason,
+            outcome.map_err(|reason| {
+                SystemRunFailure::capture(
+                    world,
+                    managed.location,
+                    SystemFailureKind::ReturnedError,
+                    reason,
+                )
             })?;
             if !managed.writes_events {
                 continue;
             }
             match event_stage_failure(world) {
                 Ok(Some(failure)) => {
-                    return Err(SystemRunFailure {
-                        system: managed.name.clone(),
-                        reason: failure.to_string(),
-                    });
+                    return Err(SystemRunFailure::capture(
+                        world,
+                        managed.location,
+                        SystemFailureKind::EventDelivery,
+                        failure.to_string(),
+                    ));
                 }
                 Ok(None) => {}
                 Err(()) => {
-                    return Err(SystemRunFailure {
-                        system: managed.name.clone(),
-                        reason: "event failure diagnostics are unavailable".to_owned(),
-                    });
+                    return Err(SystemRunFailure::capture(
+                        world,
+                        managed.location,
+                        SystemFailureKind::RuntimeInvariant,
+                        "event failure diagnostics are unavailable".to_owned(),
+                    ));
                 }
             }
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl StageFactories {
+    fn test_registration<S, P: SupportedSystemParamTuple>(&self) -> SystemRegistration {
+        SystemRegistration::new::<P>(SystemLocation {
+            stage: Stage::FixedUpdate,
+            index: self.factories.len(),
+            system: std::any::type_name::<S>(),
+            world: None,
+        })
+    }
+
+    pub(crate) fn add<FunctionMarker: 'static, S>(&mut self, system: S)
+    where
+        S: SystemParamFunction<FunctionMarker, In = (), Out = ()> + Clone + Send + Sync + 'static,
+        S::Param: SupportedSystemParamTuple,
+    {
+        self.push(self.test_registration::<S, S::Param>(), system);
+    }
+
+    fn add_fallible<FunctionMarker: 'static, S, E: fmt::Display + 'static>(&mut self, system: S)
+    where
+        S: SystemParamFunction<FunctionMarker, In = (), Out = Result<(), E>>
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        S::Param: SupportedSystemParamTuple,
+    {
+        self.push_fallible(self.test_registration::<S, S::Param>(), system);
+    }
+
+    pub(crate) fn instantiate(
+        &self,
+        world: &mut World,
+        stage: Stage,
+    ) -> Result<SequentialStage, SystemSetupError> {
+        self.instantiate_for(world, stage, None)
     }
 }
 
@@ -749,6 +992,8 @@ mod tests {
             "unexpected System name: {}",
             error.system()
         );
+        assert_eq!(error.kind(), SystemFailureKind::ReturnedError);
+        assert_eq!(error.location().index, 1);
         assert_eq!(error.reason(), "returned an error: deliberate failure");
         assert_eq!(world.resource::<Trace>().0, [1, 2]);
     }

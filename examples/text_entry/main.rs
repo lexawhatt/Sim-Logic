@@ -1,12 +1,14 @@
 //! Native text-entry probe. Document contents are never printed.
+mod display;
 use sim_logic::{input::EditorEvent, prelude::*};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Action {}
-#[derive(Resource)]
+#[derive(Resource, Default)]
 struct Editor {
     note: String,
     preedit: String,
+    caret: Option<usize>,
     preedit_updates: usize,
     cancellations: usize,
     focus_losses: usize,
@@ -21,6 +23,10 @@ fn update(
     mut labels: Query<&mut ScreenTextVisual>,
     mut commands: Commands,
 ) -> LogicResult {
+    if input.delivery_interrupted() {
+        editor.preedit.clear();
+        editor.caret = None;
+    }
     for event in input.ordered() {
         match event {
             EditorEvent::Physical(InputEvent::FocusLost) => {
@@ -62,8 +68,10 @@ fn update(
                     editor.note.push_str(text);
                 }
                 editor.preedit.clear();
+                editor.caret = None;
             }
-            EditorEvent::Text(TextEvent::Preedit { text, .. }) => {
+            EditorEvent::Text(TextEvent::Preedit { text, selection }) => {
+                editor.caret = selection.map(|(_, end)| end);
                 if !text.is_empty() && text.len() < editor.preedit.len() {
                     editor.preedit_deletions += 1;
                 }
@@ -77,6 +85,7 @@ fn update(
             }
             EditorEvent::Text(TextEvent::Cancel) => {
                 editor.preedit.clear();
+                editor.caret = None;
                 editor.cancellations += 1;
             }
             EditorEvent::Text(TextEvent::Edit {
@@ -89,8 +98,11 @@ fn update(
             _ => {}
         }
     }
-    for mut label in &mut labels {
-        label.set_text(&format!("{} | {}", editor.note, editor.preedit))?;
+    if input.delivery_interrupted() || !input.events().is_empty() {
+        let preview = display::preview(&editor.note, &editor.preedit, editor.caret);
+        for mut label in &mut labels {
+            display::display(&mut label, &preview)?;
+        }
     }
     Ok(())
 }
@@ -127,7 +139,7 @@ fn main() -> LogicResult {
         include_bytes!("../../tests/assets/text/DejaVuSans.ttf").to_vec(),
         TextSettings::new(26.0)?,
     )?;
-    let label = ScreenTextVisual::new(font, " | ", LogicalScreenPosition::new(24.0, 80.0))?;
+    let label = ScreenTextVisual::new(font, "|", LogicalScreenPosition::new(24.0, 80.0))?;
     let camera = ActiveCamera2d::centered(1.0)?;
     let mut view = View3d::new(Vec3::new(0.0, 1.0, 4.0)?, Vec3::ZERO)?;
     let settings = LayerSettings3d::default().with_surface_policy(ThreeDSurfacePolicy::Native);
@@ -147,6 +159,7 @@ fn main() -> LogicResult {
         world.insert_resource(Editor {
             note: String::new(),
             preedit: String::new(),
+            caret: None,
             preedit_updates: 0,
             cancellations: 0,
             focus_losses: 0,
@@ -162,5 +175,102 @@ fn main() -> LogicResult {
         world,
         DesktopConfig::new("Sim Logic Native IME", 800.0, 240.0)?,
     )?;
+    Ok(())
+}
+
+#[test]
+fn preedit_fallback_keeps_utf8_and_focus_loss_cancels_composition() -> LogicResult {
+    use std::time::Duration;
+    let mut cfg = AppConfig::default();
+    cfg.update_render_limits(|l| {
+        l.with_max_screen_texts(1)
+            .with_max_screen_text_bytes(1024)
+            .with_max_screen_text_glyphs(512)
+    });
+    let mut app = Application::<Action>::new(cfg)?;
+    app.register_app_resource(WindowControls::default())?;
+    let font = app.register_font(
+        include_bytes!("../../tests/assets/text/DejaVuSans.ttf").to_vec(),
+        TextSettings::new(26.)?,
+    )?;
+    let label = ScreenTextVisual::new(font, "|", LogicalScreenPosition::new(24., 80.))?;
+    let camera = ActiveCamera2d::centered(1.)?;
+    let id = app.register_world("input", move |w| {
+        w.spawn(camera)?;
+        w.spawn(label.clone())?;
+        w.insert_resource(Editor::default())?;
+        Ok(())
+    })?;
+    app.add_fallible_frame_system(update);
+    let failed = app.register_world("failed", |_| Err(WorldBuildError::user("rejected")))?;
+    app.add_fallible_fixed_system(move |mut commands: Commands| -> LogicResult {
+        let intent = commands.new_transition_intent()?;
+        commands.replace_world(intent, failed)?;
+        Ok(())
+    });
+    let mut r = app.build_headless(id)?;
+    let viewport = LogicalViewport::new(800., 240.)?;
+    for (source, caret, expected) in [
+        ("ш", 2, "ш|"),
+        ("あA", 3, "�|A"),
+        ("e\u{301}", 3, "e\u{301}|"),
+        ("A", 0, "|A"),
+    ] {
+        let text = [TextEvent::Preedit {
+            text: source.into(),
+            selection: Some((0, caret)),
+        }];
+        let FrameOutcome::Advanced(report) = r.advance_frame(
+            FrameRequest::new(Duration::ZERO, &[InputEvent::Text { index: 0 }], viewport)
+                .with_text(&text),
+        ) else {
+            panic!()
+        };
+        assert!(report.failure().is_none(), "{report:?}");
+        assert_eq!(r.resource::<Editor>().unwrap().preedit, source);
+        assert_eq!(
+            r.components::<ScreenTextVisual>().next().unwrap().1.text(),
+            expected
+        );
+    }
+    let out = r.advance_frame(FrameRequest::new(
+        Duration::ZERO,
+        &[InputEvent::FocusLost],
+        viewport,
+    ));
+    assert!(matches!(out, FrameOutcome::Advanced(ref report) if report.failure().is_none()));
+    let editor = r.resource::<Editor>().unwrap();
+    assert!(editor.preedit.is_empty() && editor.caret.is_none());
+    assert_eq!(editor.cancellations, 1);
+
+    // Focus loss coincides with a failed replacement. The old World lives on
+    // and the first empty delivery must remove the stale preview.
+    let composing = [
+        TextEvent::Commit("A".into()),
+        TextEvent::Preedit {
+            text: "ш".into(),
+            selection: Some((0, 2)),
+        },
+    ];
+    let out =
+        r.advance_frame(FrameRequest::new(Duration::ZERO, &[], viewport).with_text(&composing));
+    assert!(matches!(out, FrameOutcome::Advanced(ref report) if report.failure().is_none()));
+    let skipped = r.advance_frame(FrameRequest::new(
+        Duration::from_millis(20),
+        &[InputEvent::FocusLost],
+        viewport,
+    ));
+    assert!(matches!(skipped, FrameOutcome::Advanced(ref report)
+        if matches!(report.transition(), FrameTransition::PreparationFailed { .. })));
+    assert_eq!(r.resource::<Editor>().unwrap().preedit, "ш");
+    let out = r.advance_frame(FrameRequest::new(Duration::ZERO, &[], viewport));
+    assert!(matches!(out, FrameOutcome::Advanced(ref report) if report.failure().is_none()));
+    let editor = r.resource::<Editor>().unwrap();
+    assert!(editor.preedit.is_empty() && editor.caret.is_none());
+    assert_eq!(editor.note, "A");
+    assert_eq!(
+        r.components::<ScreenTextVisual>().next().unwrap().1.text(),
+        "A|"
+    );
     Ok(())
 }

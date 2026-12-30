@@ -35,7 +35,7 @@ fn click_samples_retain_event_geometry_and_deliver_once_to_shared_fixed_snapshot
     assert_eq!(frame.releases[0].pointer(), Some(released));
     assert_ne!(frame.presses[0].intent(), frame.releases[0].intent());
 
-    advance(&mut runner, Duration::ZERO, &[])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[])?;
     assert_eq!(probe(&runner)?.frames[1].pointer, Some(latest));
     assert!(probe(&runner)?.frames[1].presses.is_empty());
     let catch_up = advance(
@@ -66,7 +66,7 @@ fn click_samples_retain_event_geometry_and_deliver_once_to_shared_fixed_snapshot
 fn keyboard_and_mouse_share_held_state_but_preserve_independent_edges() -> LogicResult {
     let mut runner = runner()?;
     let pointer = sample(123.0, 234.0, 800.0)?;
-    advance(
+    let _ = advance(
         &mut runner,
         FIXED_STEP,
         &[
@@ -83,16 +83,16 @@ fn keyboard_and_mouse_share_held_state_but_preserve_independent_edges() -> Logic
     assert_eq!(first.presses[1].pointer(), Some(pointer));
     assert_ne!(first.presses[0].intent(), first.presses[1].intent());
 
-    advance(&mut runner, FIXED_STEP, &[InputEvent::PointerLeft])?;
+    let _ = advance(&mut runner, FIXED_STEP, &[InputEvent::PointerLeft])?;
     let leaving = &probe(&runner)?.fixed[1];
     assert_eq!(leaving.pointer, None);
     assert!(leaving.held, "the keyboard still holds the shared action");
     assert_eq!(leaving.releases.len(), 1);
     assert_eq!(leaving.releases[0].pointer(), None);
-    advance(&mut runner, FIXED_STEP, &[InputEvent::PointerLeft])?;
+    let _ = advance(&mut runner, FIXED_STEP, &[InputEvent::PointerLeft])?;
     assert!(probe(&runner)?.fixed[2].releases.is_empty());
 
-    advance(
+    let _ = advance(
         &mut runner,
         FIXED_STEP,
         &[InputEvent::key(
@@ -118,7 +118,7 @@ fn button_without_known_position_is_valid_and_duplicate_binding_preserves_origin
     assert_eq!(duplicate.button(), MouseButton::Left);
     let initial = register_world(&mut application, "unknown-position")?;
     let mut runner = application.build_headless(initial)?;
-    advance(
+    let _ = advance(
         &mut runner,
         FIXED_STEP,
         &[InputEvent::mouse_button(
@@ -139,7 +139,7 @@ fn pause_keeps_latest_position_and_held_button_without_replaying_discarded_click
     let mut runner = runner()?;
     let before_pause = sample(100.0, 200.0, 800.0)?;
     let during_pause = sample(300.0, 400.0, 900.0)?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -161,7 +161,7 @@ fn pause_keeps_latest_position_and_held_button_without_replaying_discarded_click
     assert_eq!(paused.fixed_ticks_attempted(), 0);
     assert_eq!(probe(&runner)?.frames[1].pointer, Some(during_pause));
     assert_eq!(probe(&runner)?.frames[1].presses.len(), 1);
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -170,7 +170,7 @@ fn pause_keeps_latest_position_and_held_button_without_replaying_discarded_click
         ],
     )?;
     assert!(!runner.is_paused());
-    advance(&mut runner, FIXED_STEP, &[])?;
+    let _ = advance(&mut runner, FIXED_STEP, &[])?;
     let resumed = &probe(&runner)?.fixed[0];
     assert_eq!(resumed.pointer, Some(during_pause));
     assert!(resumed.held);
@@ -214,7 +214,7 @@ fn replacement_preserves_pointer_and_held_state_but_retires_click_edges() -> Log
         probe(&runner)?.frames[0].presses[0].pointer(),
         Some(clicked)
     );
-    advance(&mut runner, FIXED_STEP, &[])?;
+    let _ = advance(&mut runner, FIXED_STEP, &[])?;
     let target_tick = &probe(&runner)?.fixed[0];
     assert_eq!(target_tick.pointer, Some(pointer));
     assert!(target_tick.held);

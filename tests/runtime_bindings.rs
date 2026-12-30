@@ -151,3 +151,136 @@ fn cancelling_capture_swallows_the_matching_release_and_preserves_original_bindi
     assert_eq!(r.app_resource::<Log>().unwrap().edges.len(), 1);
     Ok(())
 }
+
+#[test]
+fn two_holds_can_be_cancelled_at_limit_one_without_blocking_capture_or_releases() -> LogicResult {
+    let mut config = AppConfig::default();
+    config.set_time(TimeConfig::new(STEP, 2)?);
+    config.set_input_event_limit(1)?;
+    let mut app = Application::<ActionId>::new(config)?;
+    app.bind_key(OLD, ActionId::Dash)?
+        .bind_key(NEW, ActionId::Jump)?;
+    app.register_app_resource(Settings::default())?;
+    app.register_app_resource(Log::default())?;
+    app.add_frame_system(
+        |input: FrameInput<ActionId>, mut settings: AppResMut<Settings>| {
+            if input.held(ActionId::Dash) && input.held(ActionId::Jump) {
+                settings.begin_capture();
+            }
+        },
+    );
+    app.add_fixed_system(|input: FixedInput<ActionId>, mut log: AppResMut<Log>| {
+        log.edges.extend(input.edges());
+    });
+    let camera = ActiveCamera2d::centered(10.)?;
+    let id = app.register_world("two-holds", move |w| {
+        w.spawn(camera)?;
+        Ok(())
+    })?;
+    let mut runner = app.build_headless(id)?;
+    advance(&mut runner, &[key(OLD, ButtonState::Pressed)])?;
+    advance(&mut runner, &[key(NEW, ButtonState::Pressed)])?;
+    advance(&mut runner, &[])?;
+    advance(&mut runner, &[key(OLD, ButtonState::Released)])?;
+    advance(&mut runner, &[key(NEW, ButtonState::Released)])?;
+    advance(&mut runner, &[key(NEW, ButtonState::Pressed)])?;
+    let edges = &runner.app_resource::<Log>().unwrap().edges;
+    assert_eq!(edges.len(), 4);
+    assert!(
+        edges[2..]
+            .iter()
+            .all(|e| e.cancellation_reason() == Some(InputCancellationReason::BindingsChanged))
+    );
+    assert_eq!(
+        runner.app_resource::<Settings>().unwrap().captured(),
+        Some(InputControl::Key(NEW))
+    );
+    Ok(())
+}
+
+#[test]
+fn idle_binding_controls_change_once_and_focus_loss_ends_capture_in_event_order() -> LogicResult {
+    let mut app = Application::<ActionId>::new(AppConfig::default())?;
+    app.bind_key(OLD, ActionId::Dash)?;
+    let mut settings = Settings::default();
+    settings.begin_capture();
+    app.register_app_resource(settings)?;
+    app.register_app_resource(Vec::<(bool, bool)>::new())?;
+    app.add_frame_system(
+        |input: FrameInput<ActionId>,
+         bindings: AppRes<Settings>,
+         mut log: AppResMut<Vec<(bool, bool)>>| {
+            log.push((bindings.is_changed(), input.held(ActionId::Dash)));
+        },
+    );
+    let camera = ActiveCamera2d::centered(10.)?;
+    let id = app.register_world("idle", move |w| {
+        w.spawn(camera)?;
+        Ok(())
+    })?;
+    let mut runner = app.build_headless(id)?;
+    for _ in 0..4 {
+        advance(&mut runner, &[])?;
+    }
+    advance(
+        &mut runner,
+        &[InputEvent::FocusLost, key(OLD, ButtonState::Pressed)],
+    )?;
+    advance(&mut runner, &[])?;
+    assert_eq!(
+        runner.app_resource::<Vec<(bool, bool)>>().unwrap(),
+        &[
+            (true, false),
+            (false, false),
+            (false, false),
+            (false, false),
+            (true, true),
+            (false, true)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn zero_scale_discards_queued_edges_and_tracks_holds_without_backlog() -> LogicResult {
+    let mut config = AppConfig::default();
+    config.set_time(TimeConfig::new(STEP, 2)?);
+    config.set_input_event_limit(1)?;
+    let mut app = Application::<ActionId>::new(config)?;
+    app.bind_key(OLD, ActionId::Dash)?;
+    app.register_app_resource(Log::default())?;
+    app.add_fixed_system(|input: FixedInput<ActionId>, mut log: AppResMut<Log>| {
+        log.edges.extend(input.edges());
+        log.held = input.held(ActionId::Dash);
+    });
+    let camera = ActiveCamera2d::centered(10.)?;
+    let id = app.register_world("zero-scale", move |w| {
+        w.spawn(camera)?;
+        Ok(())
+    })?;
+    let mut runner = app.build_headless(id)?;
+    let viewport = LogicalViewport::new(640., 480.)?;
+    assert!(
+        matches!(runner.advance_frame(FrameRequest::new(STEP/2, &[key(OLD, ButtonState::Pressed)], viewport)),
+        FrameOutcome::Advanced(ref report) if report.fixed_ticks_attempted() == 0)
+    );
+    runner.set_time_scale(0.)?;
+    assert!(runner.is_paused());
+    for _ in 0..8 {
+        advance(&mut runner, &[key(OLD, ButtonState::Released)])?;
+        advance(&mut runner, &[key(OLD, ButtonState::Pressed)])?;
+    }
+    runner.set_paused(true);
+    runner.set_time_scale(1.)?;
+    assert!(runner.is_paused());
+    runner.set_paused(false);
+    assert!(!runner.is_paused());
+    assert!(
+        matches!(runner.advance_frame(FrameRequest::new(STEP/2, &[], viewport)),
+        FrameOutcome::Advanced(ref report) if report.fixed_ticks_attempted() == 1)
+    );
+    let log = runner.app_resource::<Log>().unwrap();
+    assert!(log.edges.is_empty());
+    assert!(log.held);
+    Ok(())
+}

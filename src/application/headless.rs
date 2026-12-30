@@ -14,7 +14,7 @@ use crate::{
     input::{Action, InputState},
     query::QueryEntityError,
     resources::ApplicationResourceRegistry,
-    system::StageFactories,
+    system::{Stage, StageFactories, SystemRegistration},
     time::{TimeConfigurationError, TimeState},
 };
 
@@ -24,8 +24,8 @@ mod runtime;
 use runtime::RuntimeWorld;
 pub use runtime::reports::{
     BeginFrameRejection, CandidateFailure, FrameFailure, FrameOutcome, FrameRequest,
-    FrameTransition, LifecycleEvent, LifecycleRecord, LogicFrameReport, RunnerBuildError,
-    TransitionRequestFailure,
+    FrameTransition, FrameUpdateStatus, LifecycleEvent, LifecycleRecord, LogicFrameReport,
+    RunnerBuildError, TransitionRequestFailure,
 };
 
 /// Renderer-independent Sim;Logic runner used by tests and desktop adapters.
@@ -47,6 +47,7 @@ pub struct HeadlessRunner<A: Action> {
     time: TimeState,
     frame_index: u64,
     next_generation: u64,
+    transition_scratch: crate::transition::TransitionScratch,
     extraction: ExtractionBuffers,
     lifecycle: Vec<LifecycleRecord>,
     dropped_lifecycle_records: u64,
@@ -93,9 +94,8 @@ impl<A: Action> HeadlessRunner<A> {
 
     /// Returns the last atomically published CPU snapshot.
     ///
-    /// The value may belong to a retired generation and is then diagnostic
-    /// history only. A renderer must compare its generation immediately before
-    /// submission.
+    /// A failed call may leave a previous snapshot of the same generation.
+    /// Use [`Self::advance_frame_with_snapshot`] for a fresh publication only.
     pub const fn extracted_frame(&self) -> Option<&ExtractedFrame> {
         self.extraction.published()
     }
@@ -115,6 +115,18 @@ impl<A: Action> HeadlessRunner<A> {
         self.dropped_lifecycle_records
     }
 
+    /// Iterates the actual stage order for this World, retaining the original
+    /// registration indices. Inspecting Startup does not run it again.
+    pub fn schedule(&self, stage: Stage) -> impl Iterator<Item = &SystemRegistration> {
+        match stage {
+            Stage::Startup => &self.startup_factories,
+            Stage::FixedUpdate => &self.fixed_factories,
+            Stage::FrameUpdate => &self.frame_factories,
+        }
+        .schedule()
+        .filter(|entry| entry.applies_to(Some(self.active.factory)))
+    }
+
     /// Resolves a factory handle to its bounded human-readable route name.
     ///
     /// The name is diagnostic metadata only; transition identity continues to
@@ -122,8 +134,8 @@ impl<A: Action> HeadlessRunner<A> {
     /// `None`.
     pub fn factory_name(&self, factory: WorldFactoryId) -> Option<&str> {
         self.factories
-            .iter()
-            .find(|registered| registered.id == factory)
+            .get(factory.slot() as usize)
+            .filter(|registered| registered.id == factory)
             .map(|registered| registered.diagnostic_name.as_str())
     }
 
@@ -250,15 +262,24 @@ impl<A: Action> HeadlessRunner<A> {
         }
     }
 
-    /// Returns whether fixed simulation is currently paused.
+    /// Returns whether fixed simulation is paused explicitly or by zero time scale.
     pub const fn is_paused(&self) -> bool {
         self.time.is_paused()
     }
 
     /// Changes the multiplier applied to future fixed-time accumulation.
     ///
-    /// FrameUpdate continues to receive unscaled wall time.
+    /// FrameUpdate continues to receive unscaled wall time. A zero scale pauses
+    /// fixed work, snaps interpolation and discards undelivered fixed edges.
+    /// A positive scale resumes work unless explicitly paused. The accumulator
+    /// and fractional nanosecond remainder survive both pause and scale changes.
     pub fn set_time_scale(&mut self, time_scale: f64) -> Result<(), TimeConfigurationError> {
-        self.time.set_time_scale(time_scale)
+        let was_paused = self.time.is_paused();
+        self.time.set_time_scale(time_scale)?;
+        if !was_paused && self.time.is_paused() {
+            self.input.discard_fixed_edges();
+            self.active.snap_interpolation();
+        }
+        Ok(())
     }
 }

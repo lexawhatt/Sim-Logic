@@ -406,7 +406,7 @@ fn edge_cleanup_preserves_pointer_but_inactive_snapshot_cleanup_clears_it() {
     )
     .unwrap();
     let token = input.frame_edges[0].intent();
-    assert!(input.consume_token_occurrence(token));
+    input.consume_frame_tokens([token]);
     assert!(!input.token_is_live(token));
     input.end_frame();
     input.consume_fixed_delivery();

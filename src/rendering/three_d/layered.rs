@@ -67,11 +67,13 @@ impl LayerSettings3d {
         }
     }
     /// Selects already-validated Engine effects. Compatibility is checked at admission.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_effects(mut self, effects: SurfaceEffects3d) -> Self {
         self.effects = effects;
         self
     }
     /// Explicitly selects clipping policy; affine UV and snap require Native.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_surface_policy(mut self, policy: ThreeDSurfacePolicy) -> Self {
         self.policy = policy;
         self
@@ -106,11 +108,13 @@ impl LayeredView3d {
         }
     }
     /// Explicit resolution-only fallback; never changes effects or surface policy.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_resolution_fallback(mut self, fallback: LayerResolutionFallback3d) -> Self {
         self.fallback = fallback;
         self
     }
     /// Sets handling of expected desktop rejection; canonical updates are not rolled back.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_failure_policy(mut self, failure: LayeredFailurePolicy3d) -> Self {
         self.failure = failure;
         self

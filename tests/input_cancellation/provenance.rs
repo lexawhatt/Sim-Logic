@@ -7,7 +7,7 @@ use super::support::*;
 #[test]
 fn unknown_mouse_coordinates_do_not_make_mouse_edges_keyboard_or_cancelled() -> LogicResult {
     let mut runner = runner(16, false)?;
-    advance(
+    let _ = advance(
         &mut runner,
         STEP,
         &[
@@ -43,7 +43,7 @@ fn unknown_mouse_coordinates_do_not_make_mouse_edges_keyboard_or_cancelled() -> 
 fn genuine_releases_pointer_leave_and_focus_loss_have_distinct_provenance() -> LogicResult {
     let mut runner = runner(32, false)?;
     let position = sample(100.0)?;
-    advance(
+    let _ = advance(
         &mut runner,
         STEP,
         &[
@@ -92,9 +92,9 @@ fn one_focus_loss_releases_all_28_controls_once_in_catalog_order() -> LogicResul
     let mut runner = runner(64, true)?;
     let mut presses = all_presses();
     presses.reverse();
-    advance(&mut runner, STEP, &presses)?;
+    let _ = advance(&mut runner, STEP, &presses)?;
     assert!(last_frame(&runner)?.held);
-    advance(
+    let _ = advance(
         &mut runner,
         STEP,
         &[InputEvent::FocusLost, InputEvent::FocusLost],
@@ -131,7 +131,7 @@ fn one_focus_loss_releases_all_28_controls_once_in_catalog_order() -> LogicResul
 #[test]
 fn repeated_loss_and_late_physical_releases_do_not_generate_duplicates() -> LogicResult {
     let mut runner = runner(16, false)?;
-    advance(
+    let _ = advance(
         &mut runner,
         STEP,
         &[
@@ -139,9 +139,9 @@ fn repeated_loss_and_late_physical_releases_do_not_generate_duplicates() -> Logi
             mouse(MouseButton::Left, ButtonState::Pressed),
         ],
     )?;
-    advance(&mut runner, STEP, &[InputEvent::FocusLost])?;
+    let _ = advance(&mut runner, STEP, &[InputEvent::FocusLost])?;
     let cancelled = last_frame(&runner)?.releases.clone();
-    advance(
+    let _ = advance(
         &mut runner,
         STEP,
         &[
@@ -153,7 +153,7 @@ fn repeated_loss_and_late_physical_releases_do_not_generate_duplicates() -> Logi
     )?;
     assert!(last_frame(&runner)?.releases.is_empty());
     assert!(!last_frame(&runner)?.held);
-    advance(
+    let _ = advance(
         &mut runner,
         STEP,
         &[key(PhysicalKeyCode::Space, ButtonState::Pressed)],
@@ -170,7 +170,7 @@ fn focus_loss_occurs_at_its_event_position_and_does_not_latch_a_focus_gate() -> 
     let mut runner = runner(16, false)?;
     let first = sample(20.0)?;
     let next = sample(80.0)?;
-    advance(
+    let _ = advance(
         &mut runner,
         STEP,
         &[
@@ -178,7 +178,7 @@ fn focus_loss_occurs_at_its_event_position_and_does_not_latch_a_focus_gate() -> 
             mouse(MouseButton::Left, ButtonState::Pressed),
         ],
     )?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -203,7 +203,7 @@ fn focus_loss_occurs_at_its_event_position_and_does_not_latch_a_focus_gate() -> 
 #[test]
 fn pointer_leave_cancels_only_mouse_while_keyboard_keeps_shared_action_held() -> LogicResult {
     let mut runner = runner(16, false)?;
-    advance(
+    let _ = advance(
         &mut runner,
         STEP,
         &[
@@ -212,7 +212,7 @@ fn pointer_leave_cancels_only_mouse_while_keyboard_keeps_shared_action_held() ->
             mouse(MouseButton::Right, ButtonState::Pressed),
         ],
     )?;
-    advance(&mut runner, STEP, &[InputEvent::PointerLeft])?;
+    let _ = advance(&mut runner, STEP, &[InputEvent::PointerLeft])?;
     let frame = last_frame(&runner)?;
     assert!(frame.held);
     assert_eq!(frame.releases.len(), 2);
@@ -222,7 +222,7 @@ fn pointer_leave_cancels_only_mouse_while_keyboard_keeps_shared_action_held() ->
             .iter()
             .all(|edge| edge.cancellation_reason() == Some(InputCancellationReason::PointerLeft))
     );
-    advance(&mut runner, STEP, &[InputEvent::FocusLost])?;
+    let _ = advance(&mut runner, STEP, &[InputEvent::FocusLost])?;
     let frame = last_frame(&runner)?;
     assert!(!frame.held);
     assert_eq!(frame.releases.len(), 1);

@@ -113,6 +113,8 @@ impl<A: Action> BindingControls<A> {
     /// Atomically requests a complete replacement. Last request wins.
     /// Like entering capture, this cancels held actions under the old bindings
     /// and discards undelivered fixed edges before collecting fresh input.
+    /// These cancellations have separate capacity for one per supported
+    /// control, even with an application input event limit of one.
     pub fn apply(&mut self, profile: BindingProfile<A>) {
         self.cancel_capture();
         self.pending = Some(profile);
@@ -145,6 +147,11 @@ impl Default for Routing {
 }
 
 impl Routing {
+    // Editors see physical keys, including unbound and quarantined ones.
+    pub(super) fn down_keys(&self) -> [bool; SUPPORTED_PHYSICAL_KEY_COUNT] {
+        std::array::from_fn(|index| self.buttons[index].down)
+    }
+
     pub(super) fn begin(&mut self, capturing: bool, reset: bool) {
         self.capturing = capturing;
         self.captured = None;
@@ -172,6 +179,12 @@ impl Routing {
                 return true;
             }
             InputEvent::InteractionChanged | InputEvent::FocusLost => {
+                if matches!(event, InputEvent::FocusLost) {
+                    // A fresh press later in this same batch belongs to normal
+                    // routing, exactly as it would after a frame boundary.
+                    self.capturing = false;
+                    self.captured = None;
+                }
                 self.buttons.fill(Button::default());
                 return true;
             }

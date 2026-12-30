@@ -242,7 +242,7 @@ fn font_registry_survives_world_replacement_and_foreign_candidates_stay_inactive
         let mut runner = app.build_headless(initial)?;
         let generation = runner.world_generation();
         let before = snapshot(&runner)?.resolved_screen_texts().to_vec();
-        advance(
+        let _ = advance(
             &mut runner,
             Duration::ZERO,
             &[InputEvent::key(

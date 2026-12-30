@@ -1,5 +1,7 @@
 //! Native overlay probe. Install the documented KWin rules before running.
 //! Stdin is an explicit external control source, not a registered global shortcut.
+#[path = "../text_entry/display.rs"]
+mod display;
 use sim_logic::{input::EditorEvent, prelude::*};
 use std::{
     io::{self, BufRead},
@@ -23,6 +25,7 @@ struct StatusLabel;
 #[derive(Resource)]
 struct Ui {
     button: PointerButton<u8>,
+    layout: Layout,
     note: String,
     clicks: usize,
     cancellations: usize,
@@ -44,16 +47,13 @@ fn update(
         println!("OVERLAY state={:?} focus={:?}", state.status, state.focused);
         ui.last_state = state;
     }
+    if ui.button.begin_frame(&input).is_some() {
+        ui.cancellations += 1;
+    }
     for edge in input.edges() {
-        let hit = edge.pointer().and_then(|sample| {
-            let p = sample.position();
-            let p = p.to_vec2();
-            if menu && p.y() >= 95.0 && p.y() < 165.0 && p.x() >= 24.0 && p.x() < 580.0 {
-                Some(if p.x() < 240.0 { 0 } else { 1 })
-            } else {
-                None
-            }
-        });
+        let hit = edge
+            .pointer()
+            .and_then(|sample| if menu { ui.layout.hit(sample) } else { None });
         match ui.button.process(edge, hit).event() {
             Some(PointerButtonEvent::Clicked { target: 0, .. }) => {
                 ui.clicks += 1;
@@ -96,12 +96,15 @@ fn update(
         }
     }
     for (mut label, _) in &mut labels {
-        label.set_text(&format!(
-            "{} | clicks {} | {}",
-            if menu { "MENU" } else { "DISPLAY" },
-            ui.clicks,
-            ui.note
-        ))?;
+        display::display(
+            &mut label,
+            &format!(
+                "{} | clicks {} | {}",
+                if menu { "MENU" } else { "DISPLAY" },
+                ui.clicks,
+                display::preview(&ui.note, "", None)
+            ),
+        )?;
     }
     if stop.0.load(Ordering::Relaxed) {
         commands.request_exit()?;
@@ -201,28 +204,20 @@ fn main() -> LogicResult {
         Color::rgba(0.05, 0.15, 0.3, 0.5),
     )?;
     panel.set_layer(Layer::new(-2));
-    let button = ScreenRectangleVisual::new(
-        LogicalScreenPosition::new(24.0, 95.0),
-        LogicalScreenVector::new(210.0, 70.0),
-        Color::rgba(0.1, 0.7, 0.25, 0.7),
-    )?;
-    let editor = ScreenRectangleVisual::new(
-        LogicalScreenPosition::new(260.0, 95.0),
-        LogicalScreenVector::new(320.0, 70.0),
-        Color::rgba(0.4, 0.25, 0.1, 0.7),
-    )?;
+    let layout = Layout::new()?;
     let camera = ActiveCamera2d::centered(1.0)?;
     let background = WorldBackground::new(Color::rgba(0.0, 0.0, 0.0, 0.0))?;
     let world = app.register_world("overlay", move |world| {
         world.spawn(camera)?;
         world.insert_resource(background)?;
         world.spawn(panel)?;
-        world.spawn(button)?;
-        world.spawn(editor)?;
+        world.spawn(layout.button)?;
+        world.spawn(layout.editor)?;
         world.spawn((label.clone(), StatusLabel))?;
         world.spawn(button_label.clone())?;
         world.spawn(editor_label.clone())?;
         world.insert_resource(Ui {
+            layout,
             button: PointerButton::new(MouseButton::Left),
             note: String::new(),
             clicks: 0,
@@ -239,5 +234,60 @@ fn main() -> LogicResult {
         report.skipped_frames(),
         report.surface_alpha()
     );
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct Layout {
+    button: ScreenRectangleVisual,
+    editor: ScreenRectangleVisual,
+}
+
+impl Layout {
+    fn new() -> LogicResult<Self> {
+        let button = ScreenRectangleVisual::new(
+            LogicalScreenPosition::new(24.0, 95.0),
+            LogicalScreenVector::new(210.0, 70.0),
+            Color::rgba(0.1, 0.7, 0.25, 0.7),
+        )?;
+        let editor = ScreenRectangleVisual::new(
+            LogicalScreenPosition::new(260.0, 95.0),
+            LogicalScreenVector::new(320.0, 70.0),
+            Color::rgba(0.4, 0.25, 0.1, 0.7),
+        )?;
+        Ok(Self { button, editor })
+    }
+    fn hit(&self, sample: PointerSample) -> Option<u8> {
+        if self.button.contains_pointer(sample) {
+            Some(0)
+        } else if self.editor.contains_pointer(sample) {
+            Some(1)
+        } else {
+            None
+        }
+    }
+}
+
+#[test]
+fn gap_between_controls_is_not_clickable() -> LogicResult {
+    let layout = Layout::new()?;
+    let viewport = LogicalViewport::new(640., 240.)?;
+    for (x, expected) in [
+        (24., Some(0)),
+        (233., Some(0)),
+        (234., None),
+        (237., None),
+        (245., None),
+        (260., Some(1)),
+        (580., None),
+    ] {
+        assert_eq!(
+            layout.hit(PointerSample::new(
+                LogicalScreenPosition::new(x, 120.),
+                viewport
+            )?),
+            expected
+        );
+    }
     Ok(())
 }

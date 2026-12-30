@@ -191,3 +191,8 @@ required-features = ["desktop", "text"]
 name = "layered_view"
 path = "examples/layered_view/main.rs"
 required-features = ["desktop", "text"]
+
+[[bench]]
+name = "transition_requests"
+harness = false
+test = false

@@ -8,11 +8,11 @@ use super::support::*;
 fn zero_tick_gesture_clicks_once_and_fixed_retention_remains_independently_visible() -> LogicResult
 {
     let mut runner = runner(false)?;
-    advance(&mut runner, Duration::ZERO, &[motion(20.0, 30.0)?, press()])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[motion(20.0, 30.0)?, press()])?;
     assert_eq!(captured(&runner)?, Some(Target::First));
-    advance(&mut runner, Duration::ZERO, &[])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[])?;
     assert_eq!(captured(&runner)?, Some(Target::First));
-    advance(&mut runner, Duration::ZERO, &[release()])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[release()])?;
     assert!(probe(&runner)?.fixed.is_empty());
     let expected = events(&runner)?;
     assert_eq!(
@@ -36,7 +36,7 @@ fn zero_tick_gesture_clicks_once_and_fixed_retention_remains_independently_visib
 #[test]
 fn frame_claims_do_not_consume_fixed_edges_that_ran_before_the_ui() -> LogicResult {
     let mut runner = runner(false)?;
-    advance(
+    let _ = advance(
         &mut runner,
         STEP,
         &[motion(20.0, 30.0)?, press(), release()],
@@ -53,14 +53,14 @@ fn frame_claims_do_not_consume_fixed_edges_that_ran_before_the_ui() -> LogicResu
 #[test]
 fn pause_preserves_frame_capture_and_cancellation_without_replaying_fixed_input() -> LogicResult {
     let mut runner = runner(false)?;
-    advance(&mut runner, Duration::ZERO, &[motion(20.0, 30.0)?, press()])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[motion(20.0, 30.0)?, press()])?;
     runner.set_paused(true);
-    advance(&mut runner, STEP * 3, &[release()])?;
+    let _ = advance(&mut runner, STEP * 3, &[release()])?;
     assert_eq!(
         frame(&runner)?[0].event.ok_or("paused click missing")?.kind,
         EventKind::Clicked
     );
-    advance(&mut runner, STEP, &[press(), InputEvent::FocusLost])?;
+    let _ = advance(&mut runner, STEP, &[press(), InputEvent::FocusLost])?;
     assert_eq!(
         frame(&runner)?[1]
             .event
@@ -72,7 +72,7 @@ fn pause_preserves_frame_capture_and_cancellation_without_replaying_fixed_input(
     assert!(probe(&runner)?.fixed.is_empty());
     let expected = events(&runner)?;
     runner.set_paused(false);
-    advance(&mut runner, STEP, &[])?;
+    let _ = advance(&mut runner, STEP, &[])?;
     assert_eq!(probe(&runner)?.fixed.len(), 1);
     assert!(probe(&runner)?.fixed[0].is_empty());
     assert_eq!(events(&runner)?, expected);
@@ -95,7 +95,7 @@ fn world_local_capture_is_recreated_and_an_old_held_release_cannot_click_a_reuse
     let initial = register_world(&mut app, "before-replacement", false)?;
     let mut runner = app.build_headless(initial)?;
     let generation = runner.world_generation();
-    advance(&mut runner, Duration::ZERO, &[motion(20.0, 30.0)?, press()])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[motion(20.0, 30.0)?, press()])?;
     assert_eq!(captured(&runner)?, Some(Target::First));
     let replacement = advance(
         &mut runner,
@@ -109,13 +109,13 @@ fn world_local_capture_is_recreated_and_an_old_held_release_cannot_click_a_reuse
     assert_eq!(captured(&runner)?, None);
     assert_eq!(events(&runner)?, [(EventKind::Pressed, Target::First)]);
 
-    advance(&mut runner, STEP, &[release()])?;
+    let _ = advance(&mut runner, STEP, &[release()])?;
     let unmatched = frame(&runner)?[0];
     assert!(!unmatched.claimed);
     assert_eq!(unmatched.event, None);
     assert_eq!(captured(&runner)?, None);
     assert_eq!(probe(&runner)?.fixed[0], [unmatched.edge]);
-    advance(&mut runner, STEP, &[press(), release()])?;
+    let _ = advance(&mut runner, STEP, &[press(), release()])?;
     assert_eq!(
         events(&runner)?,
         [
@@ -168,7 +168,7 @@ fn application_owned_capture_can_suppress_the_old_release_across_world_replaceme
     );
     let initial = register_world(&mut app, "persistent-before", false)?;
     let mut runner = app.build_headless(initial)?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -183,10 +183,163 @@ fn application_owned_capture_can_suppress_the_old_release_across_world_replaceme
         .ok_or("persistent interaction missing")?;
     assert_eq!(persistent.cancelled_at_boundary, Some(Target::First));
     assert_eq!(persistent.button.captured(), None);
-    advance(&mut runner, STEP, &[release(), press(), release()])?;
+    let _ = advance(&mut runner, STEP, &[release(), press(), release()])?;
     let persistent = runner
         .app_resource::<PersistentInteraction>()
         .ok_or("persistent interaction missing")?;
     assert_eq!(persistent.releases, [(true, false), (true, true)]);
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum Interruption {
+    FailedFactory,
+    ConflictingTargets,
+    Replacement,
+    FocusLoss,
+}
+
+#[test]
+fn a_skipped_frame_cannot_join_two_gestures_or_swallow_the_next_click() -> LogicResult {
+    for interruption in [
+        Interruption::FailedFactory,
+        Interruption::ConflictingTargets,
+        Interruption::Replacement,
+        Interruption::FocusLoss,
+    ] {
+        for release_inside in [false, true] {
+            let mut app = application()?;
+            let first = register_world(&mut app, "first", false)?;
+            let second = register_world(&mut app, "second", false)?;
+            let failure = app.register_world("failed", |_| Err(WorldBuildError::user("failed")))?;
+            app.add_fallible_fixed_system(
+                move |input: FixedInput<TestAction>, mut commands: Commands| -> LogicResult {
+                    if let Some(edge) = input.pressed(TestAction::Replace).next() {
+                        match interruption {
+                            Interruption::FailedFactory => {
+                                commands.replace_world(edge.intent(), failure)?
+                            }
+                            Interruption::ConflictingTargets => {
+                                commands.replace_world(edge.intent(), first)?;
+                                let other = commands.new_transition_intent()?;
+                                commands.replace_world(other, second)?;
+                            }
+                            Interruption::Replacement | Interruption::FocusLoss => {
+                                commands.replace_world(edge.intent(), second)?
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            );
+            let mut runner = app.build_headless(first)?;
+            let inside = motion(20., 30.)?;
+            let outside = motion(500., 300.)?;
+            let end = if release_inside { inside } else { outside };
+            let _ = advance(&mut runner, STEP, &[inside, press()])?;
+            assert_eq!(captured(&runner)?, Some(Target::First));
+            let boundary = if matches!(interruption, Interruption::FocusLoss) {
+                vec![end, InputEvent::FocusLost]
+            } else {
+                vec![
+                    end,
+                    release(),
+                    key(PhysicalKeyCode::Escape, ButtonState::Pressed),
+                ]
+            };
+            let report = advance(&mut runner, STEP, &boundary)?;
+            match interruption {
+                Interruption::FailedFactory => assert!(matches!(
+                    report.transition(),
+                    FrameTransition::PreparationFailed { .. }
+                )),
+                Interruption::ConflictingTargets => {
+                    assert!(matches!(report.transition(), FrameTransition::Rejected(_)))
+                }
+                Interruption::Replacement => assert!(matches!(
+                    report.transition(),
+                    FrameTransition::Committed { .. }
+                )),
+                Interruption::FocusLoss => assert_eq!(captured(&runner)?, None),
+            }
+            if !matches!(interruption, Interruption::FocusLoss) {
+                assert_eq!(
+                    report.frame_update(),
+                    FrameUpdateStatus::SkippedForTransition
+                );
+            }
+            let _ = advance(&mut runner, STEP, &[outside, press(), end, release()])?;
+            assert_eq!(captured(&runner)?, None);
+            assert!(
+                !events(&runner)?
+                    .iter()
+                    .any(|(kind, _)| *kind == EventKind::Clicked)
+            );
+            let _ = advance(&mut runner, STEP, &[inside, press(), release()])?;
+            assert_eq!(captured(&runner)?, None);
+            assert_eq!(
+                events(&runner)?
+                    .iter()
+                    .filter(|(kind, _)| *kind == EventKind::Clicked)
+                    .count(),
+                1
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn persistent_controller_clears_a_hold_on_empty_delivery_after_a_failed_transition() -> LogicResult
+{
+    let mut app = application()?;
+    let source = register_world(&mut app, "source", false)?;
+    let failed = app.register_world("failed", |_| Err(WorldBuildError::user("failed")))?;
+    app.register_app_resource(PersistentInteraction {
+        button: PointerButton::new(MouseButton::Left),
+        cancelled_at_boundary: None,
+        releases: Vec::new(),
+    })?;
+    app.add_fallible_fixed_system(
+        move |input: FixedInput<TestAction>, mut commands: Commands| -> LogicResult {
+            if let Some(edge) = input.pressed(TestAction::Replace).next() {
+                commands.replace_world(edge.intent(), failed)?;
+            }
+            Ok(())
+        },
+    );
+    app.add_frame_system(
+        |input: FrameInput<TestAction>, mut persistent: AppResMut<PersistentInteraction>| {
+            persistent.cancelled_at_boundary = persistent.button.begin_frame(&input);
+            for edge in input.edges() {
+                let result = persistent.button.process(edge, Some(Target::First));
+                if edge.state() == ButtonState::Released {
+                    persistent.releases.push((
+                        result.claimed(),
+                        matches!(result.event(), Some(PointerButtonEvent::Clicked { .. })),
+                    ));
+                }
+            }
+        },
+    );
+    let mut runner = app.build_headless(source)?;
+    let _ = advance(&mut runner, STEP, &[motion(20., 30.)?, press()])?;
+    let _ = advance(
+        &mut runner,
+        STEP,
+        &[key(PhysicalKeyCode::Escape, ButtonState::Pressed)],
+    )?;
+    let _ = advance(&mut runner, STEP, &[])?;
+    let persistent = runner.app_resource::<PersistentInteraction>().unwrap();
+    assert_eq!(persistent.cancelled_at_boundary, Some(Target::First));
+    assert_eq!(persistent.button.captured(), None);
+    let _ = advance(&mut runner, STEP, &[release(), press(), release()])?;
+    assert_eq!(
+        runner
+            .app_resource::<PersistentInteraction>()
+            .unwrap()
+            .releases,
+        [(false, false), (true, true)]
+    );
     Ok(())
 }

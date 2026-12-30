@@ -27,12 +27,12 @@ fn paused_editor_picks_through_displayed_view_and_resumes_without_mutating_gamep
 {
     let (app, initial) = game::build(false)?;
     let mut r = app.build_headless(initial)?;
-    advance(&mut r, STEP * 2, &[], None)?;
+    let _ = advance(&mut r, STEP * 2, &[], None)?;
     let before = r.extracted_frame().unwrap().resolved_world_sprites()[5].source();
     let body = r.component::<Transform2d>(before)?.translation();
     let hud = r.extracted_frame().unwrap().resolved_screen_images()[0].position();
     let key = |k| InputEvent::key(k, ButtonState::Pressed);
-    advance(&mut r, Duration::ZERO, &[key(PhysicalKeyCode::Space)], None)?;
+    let _ = advance(&mut r, Duration::ZERO, &[key(PhysicalKeyCode::Space)], None)?;
     assert!(r.is_paused());
     let paused = advance(
         &mut r,
@@ -48,7 +48,7 @@ fn paused_editor_picks_through_displayed_view_and_resumes_without_mutating_gamep
         480. + (body.x() - shown.center().x()) * shown.zoom(),
         270. - body.y() * shown.zoom(),
     );
-    advance(
+    let _ = advance(
         &mut r,
         STEP * 2,
         &[
@@ -62,7 +62,7 @@ fn paused_editor_picks_through_displayed_view_and_resumes_without_mutating_gamep
     let picked = state.selection.unwrap();
     assert!((picked.x() - body.x()).abs() < 0.001 && (picked.y() - body.y()).abs() < 0.001);
     assert_ne!(state.camera.unwrap(), shown);
-    advance(
+    let _ = advance(
         &mut r,
         STEP,
         &[
@@ -85,14 +85,14 @@ fn paused_editor_picks_through_displayed_view_and_resumes_without_mutating_gamep
 fn atlas_frame_changes_keep_identity_across_replacement_and_hud_stays_fixed() -> LogicResult {
     let (app, id) = game::build(false)?;
     let mut r = app.build_headless(id)?;
-    advance(&mut r, STEP / 2, &[], None)?;
+    let _ = advance(&mut r, STEP / 2, &[], None)?;
     let frame = r.extracted_frame().unwrap();
     assert!((frame.interpolation_alpha() - 0.5).abs() < 0.0001);
     let first = frame.resolved_world_sprites()[0];
     let hud = frame.resolved_screen_images()[0];
     assert_eq!(first.visual().image(), hud.image());
     for _ in 0..6 {
-        advance(&mut r, STEP * 6, &[], None)?;
+        let _ = advance(&mut r, STEP * 6, &[], None)?;
     }
     let after = r.extracted_frame().unwrap().resolved_world_sprites()[0];
     assert_ne!(
@@ -101,7 +101,7 @@ fn atlas_frame_changes_keep_identity_across_replacement_and_hud_stays_fixed() ->
     );
     assert_eq!(first.visual().image(), after.visual().image());
     let before = r.world_generation();
-    advance(
+    let _ = advance(
         &mut r,
         Duration::ZERO,
         &[InputEvent::key(

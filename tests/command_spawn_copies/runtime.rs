@@ -131,6 +131,14 @@ fn exceed_then_fill_command_budget(mut phase: ResMut<LimitPhase>, mut commands: 
                 commands.spawn_copies(CopyActor(2), 3),
                 Err(CommandEnqueueError::LimitExceeded { limit: 3 })
             ));
+            assert_eq!(
+                commands.request_exit(),
+                Err(CommandEnqueueError::StageAlreadyFailed)
+            );
+            assert_eq!(
+                commands.spawn(CopyActor(3)),
+                Err(CommandEnqueueError::StageAlreadyFailed)
+            );
             assert!(commands.spawn_copies(UnapprovedCopy, 0).is_ok());
         }
         1 => assert!(commands.spawn_copies(CopyActor(3), 3).is_ok()),

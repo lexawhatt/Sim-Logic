@@ -28,8 +28,6 @@ pub(super) struct RuntimeWorld {
     pub(super) world: World,
     approved: ApprovedComponents,
     managed_entities: usize,
-    previous_translations: Vec<(crate::identity::LogicEntity, sim_engine::Vec2)>,
-    previous_camera_centers: Vec<(crate::identity::LogicEntity, sim_engine::Vec2)>,
     interpolation_queries: InterpolationQueries,
     extraction_queries: ExtractionQueries,
     fixed: SequentialStage,

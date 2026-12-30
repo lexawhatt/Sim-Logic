@@ -94,7 +94,7 @@ fn consuming_an_action_occurrence_preserves_ordered_wheel_merge() {
     )
     .unwrap();
     let first = input.frame_edges[0].intent();
-    assert!(input.consume_token_occurrence(first));
+    input.consume_frame_tokens([first]);
     let events: Vec<_> = scroll::ordered_events(&input.frame_edges, &input.frame_scrolls).collect();
     assert!(matches!(
         events.as_slice(),

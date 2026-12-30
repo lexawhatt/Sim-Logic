@@ -228,7 +228,7 @@ fn query_rejects_foreign_missing_and_disabled_source_handles() -> Result<(), Box
     })?;
     let mut runner = application.build_headless(initial)?;
 
-    advance(&mut runner)?;
+    let _ = advance(&mut runner)?;
     let observation = runner
         .resource::<InvalidSourceObservation>()
         .ok_or("invalid-source observation should remain")?;
@@ -315,8 +315,8 @@ fn queued_insert_and_remove_cross_only_the_stage_barrier() -> Result<(), Box<dyn
     })?;
     let mut runner = application.build_headless(initial)?;
 
-    advance(&mut runner)?;
-    advance(&mut runner)?;
+    let _ = advance(&mut runner)?;
+    let _ = advance(&mut runner)?;
     let entities = runner
         .resource::<BarrierEntities>()
         .ok_or("barrier entities should remain")?;
@@ -392,7 +392,7 @@ fn disjoint_filters_allow_moving_a_source_and_querying_in_one_system() -> Result
     })?;
     let mut runner = application.build_headless(initial)?;
 
-    advance(&mut runner)?;
+    let _ = advance(&mut runner)?;
     let observation = runner
         .resource::<DisjointObservation>()
         .ok_or("disjoint observation should remain")?;

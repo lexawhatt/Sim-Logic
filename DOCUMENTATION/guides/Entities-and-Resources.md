@@ -2,6 +2,11 @@
 
 [Documentation](../README.md) / Guides
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults.
+Run `cargo run --locked --no-default-features --example two_worlds`.
+One point survives replacement. Move its owner into the first World to
+see why a required resource can disappear from a results screen.
+
 The [getting-started program](../Getting-Started.md) is a complete runnable
 setup. The fragments below show changes you can make to that setup. For stage
 order and World replacement, see [Runtime](Runtime.md).
@@ -25,14 +30,35 @@ entities in its replacement. Store your own persistent IDs in application data.
 
 `WorldBuilder::spawn` creates an entity immediately in the isolated candidate.
 For a fixed small array, `spawn_array` validates the bundle and total capacity
-before creating its first entity:
+before creating its first entity. Validate coordinates during setup, before
+registering the repeatable factory. The factory returns `WorldBuildError`,
+which cannot absorb a `VisualValueError` through `?`.
 
-```rust,ignore
-let enemies = world.spawn_array([
-    (Enemy, Transform2d::from_xy(-4.0, 0.0)?, enemy_visual),
-    (Enemy, Transform2d::from_xy( 0.0, 0.0)?, enemy_visual),
-    (Enemy, Transform2d::from_xy( 4.0, 0.0)?, enemy_visual),
-])?;
+```rust
+use sim_logic::prelude::*;
+
+#[derive(Component)]
+struct Enemy;
+
+fn main() -> LogicResult {
+    let mut app = Application::<u8>::new(AppConfig::default())?;
+    app.approve_component::<Enemy>()?;
+    let camera = ActiveCamera2d::centered(12.0)?;
+    let visual = CircleVisual::new(1.0, Color::WHITE)?;
+    let positions = [
+        Transform2d::from_xy(-4.0, 0.0)?,
+        Transform2d::from_xy(0.0, 0.0)?,
+        Transform2d::from_xy(4.0, 0.0)?,
+    ];
+    let initial = app.register_world("room", move |world| {
+        world.spawn(camera)?;
+        world.spawn_array(positions.map(|position| (Enemy, position, visual)))?;
+        Ok(())
+    })?;
+    let runner = app.build_headless(initial)?;
+    assert_eq!(runner.components::<Enemy>().count(), 3);
+    Ok(())
+}
 ```
 
 Returned handles match input order. This is a convenience for fixed arrays,
@@ -45,11 +71,26 @@ Changes become visible at the stage barrier, after that stage's Systems, not
 immediately after the calling System. Later Systems in the same stage can
 still see an entity queued for removal.
 
-```rust,ignore
-commands.spawn((Projectile, transform, visual, velocity))?;
-commands.insert(player, LinearVelocity2d::new(Vec2::new(2.0, 0.0))?)?;
-commands.remove::<LinearVelocity2d>(other)?;
-commands.despawn(expired)?;
+This helper assumes approved projectiles and three distinct live handles.
+Call it from a System after finding the targets.
+
+```rust,no_run
+use sim_logic::prelude::*;
+
+#[derive(Component)]
+struct Projectile;
+
+fn queue_changes(
+    commands: &mut Commands, player: LogicEntity, other: LogicEntity, expired: LogicEntity,
+) -> LogicResult {
+    let visual = CircleVisual::new(0.2, Color::WHITE)?;
+    let velocity = LinearVelocity2d::new(Vec2::new(5.0, 0.0))?;
+    commands.spawn((Projectile, visual, velocity))?;
+    commands.insert(player, LinearVelocity2d::new(Vec2::new(2.0, 0.0))?)?;
+    commands.remove::<LinearVelocity2d>(other)?;
+    commands.despawn(expired)?;
+    Ok(())
+}
 ```
 
 For identical `Copy` bundles, `commands.spawn_copies(bundle, count)` stores one
@@ -61,6 +102,15 @@ Conflicts, invalid handles, unapproved components and budget overruns reject
 the structural batch. Direct component and resource writes already performed
 by Systems are **not** rolled back. Do not treat a failed stage as a transaction
 over all application state.
+
+After a command limit or reservation error, later enqueues return
+`CommandEnqueueError::StageAlreadyFailed`. The batch retains its first cause.
+If a System aborts before validation, `SystemRunFailure::first_command_error()`
+identifies that original rejection and `reason()` describes the System error.
+Entity limits apply to the final structural count. If a spawn precedes a
+despawn, peak storage can exceed that count during the commit. Frame counters
+describe the active World's stage batches and exclude candidate Startup
+work. Inspect the installed World directly to count its entities.
 
 ## Temporarily disable an entity
 
@@ -94,7 +144,9 @@ come from explicit factory captures, not hidden reads of live application state.
 Resource writes are ordinary immediate System writes. Borrow conflicts and
 missing required resources are diagnosed rather than silently creating values.
 The [persistent-score example](../../examples/persistent_score/game.rs) shows
-the complete application-resource setup and replacement path.
+the complete application-resource setup and replacement path. The shorter
+[two Worlds lesson](../Getting-Started.md#move-a-score-between-two-worlds)
+scopes each System that needs local data to its owning World.
 
 ## Receive commands from another thread
 
@@ -149,8 +201,8 @@ passthrough or transparent rendering.
 
 ## Send short-lived typed events
 
-Register a `Copy` event type before startup. `EventWriter<T>` sends events and
-`EventReader<T>` iterates the stage's events. Later Systems in that same stage
+Use a `Copy` event type. Registering a System declares its event channels.
+`EventWriter<T>` sends events and `EventReader<T>` iterates the stage's events. Later Systems in that same stage
 can observe earlier sends; this is not an asynchronous message queue. Register
 the producer before the consumer.
 

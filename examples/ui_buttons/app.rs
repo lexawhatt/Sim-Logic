@@ -69,6 +69,9 @@ fn route_frame(
     mut indicators: Query<(&view::Indicator, &mut ScreenRectangleVisual), Without<scene::Button>>,
     mut commands: Commands,
 ) -> LogicResult {
+    if board.pointer.begin_frame(&input).is_some() {
+        counters.cancellations = counters.cancellations.saturating_add(1);
+    }
     let mut paused = time.is_paused();
     let mut departing = false;
     let mut marker_count = markers.iter().count();

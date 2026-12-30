@@ -196,7 +196,7 @@ pub(super) fn run_allocation_case() -> Result<(), Box<dyn Error>> {
                 io::Error::other("cancellation benchmark violated its frame contract").into(),
             );
         }
-        black_box(report);
+        let _ = black_box(report);
         Ok(())
     };
     for index in 0..WARM_UP_FRAMES {

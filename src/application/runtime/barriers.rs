@@ -48,11 +48,7 @@ pub(super) fn apply_command_queue(
     Result<CommittedCommands, CommandCommitError>,
 )> {
     world.try_resource_scope(|world, mut queue: Mut<CommandQueue>| {
-        let tokens = queue
-            .transition_requests()
-            .map(TransitionRequest::intent)
-            .collect();
-        let result = queue.validate_and_apply(
+        let result = queue.validate_and_apply_inner(
             world,
             approved,
             application,
@@ -60,6 +56,17 @@ pub(super) fn apply_command_queue(
             managed_entities,
             entity_limit,
         );
+        // Validation rejects before draining. Only a failed batch needs a
+        // second copy of its tokens. Success already owns the requests.
+        let tokens = if result.is_err() {
+            queue
+                .transition_requests()
+                .map(TransitionRequest::intent)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        queue.discard();
         (tokens, result)
     })
 }

@@ -115,7 +115,7 @@ fn warm_ten_thousand_point_snapshot_does_not_allocate_or_rebuild() -> LogicResul
     let mut runner = app.build_headless(initial)?;
     let viewport = LogicalViewport::new(640.0, 360.0)?;
     for _ in 0..4 {
-        advance(&mut runner, viewport);
+        let _ = advance(&mut runner, viewport);
     }
     for _ in 0..20 {
         let (outcome, probe) = probe_allocations(0, 0, || advance(&mut runner, viewport));

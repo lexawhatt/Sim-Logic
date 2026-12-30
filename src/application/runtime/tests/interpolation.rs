@@ -42,7 +42,7 @@ fn fixed_input_moves_and_interpolates_a_circle() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn only_an_exactly_empty_fixed_stage_skips_interpolation_capture() -> Result<(), Box<dyn Error>> {
+fn only_an_exactly_empty_fixed_stage_skips_advancing_interpolation() -> Result<(), Box<dyn Error>> {
     for has_fixed_system in [false, true] {
         let mut application = Application::<TestAction>::new(AppConfig::default())?;
         application.approve_component::<Ball>()?;
@@ -57,6 +57,17 @@ fn only_an_exactly_empty_fixed_stage_skips_interpolation_capture() -> Result<(),
             Ok(())
         })?;
         let mut runner = application.build_headless(world)?;
+        let (entity, _) = runner
+            .components::<Transform2d>()
+            .next()
+            .ok_or("missing transform")?;
+        let next = Vec2::new(5.0, 6.0);
+        runner
+            .active
+            .world
+            .get_mut::<Transform2d>(entity.entity())
+            .ok_or("missing transform")?
+            .set_translation(next)?;
 
         let outcome = runner.advance_frame(FrameRequest::new(
             Duration::from_millis(17),
@@ -68,20 +79,19 @@ fn only_an_exactly_empty_fixed_stage_skips_interpolation_capture() -> Result<(),
         };
         assert!(report.failure().is_none());
         assert_eq!(report.fixed_ticks_attempted(), 1);
-        assert_eq!(
-            runner.active.previous_translations.len(),
-            usize::from(has_fixed_system)
-        );
-        assert_eq!(
-            runner.active.previous_camera_centers.len(),
-            usize::from(has_fixed_system)
-        );
         let (_, retained) = runner
             .components::<Transform2d>()
             .next()
             .expect("test Transform should remain managed");
-        assert_eq!(retained.translation(), transform.translation());
-        assert_eq!(retained.previous_translation(), transform.translation());
+        assert_eq!(retained.translation(), next);
+        assert_eq!(
+            retained.previous_translation(),
+            if has_fixed_system {
+                next
+            } else {
+                transform.translation()
+            }
+        );
     }
     Ok(())
 }
@@ -283,12 +293,7 @@ fn cached_interpolation_query_advances_disabled_transform_history() -> Result<()
         .set_translation(Vec2::new(7.0, 0.0))?;
 
     let active = &mut runner.active;
-    assert!(capture_and_begin_fixed_interpolation(
-        &mut active.world,
-        &mut active.interpolation_queries,
-        &mut active.previous_translations,
-        &mut active.previous_camera_centers,
-    ));
+    active.snap_interpolation();
     let transform = active
         .world
         .get::<Transform2d>(entity.entity())

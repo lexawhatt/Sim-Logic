@@ -28,14 +28,14 @@ fn prepared_demo_uses_real_rules_and_remains_unassisted() -> LogicResult {
         }
         expected.tick();
     }
-    advance(&mut runner, Duration::ZERO, &[], viewport())?;
+    let _ = advance(&mut runner, Duration::ZERO, &[], viewport())?;
     assert_eq!(snapshot(&session(&runner).game), snapshot(&expected));
     assert!(session(&runner).debug);
     assert!(!session(&runner).cheats && !session(&runner).assisted);
     for _ in 0..5 {
         expected.tick();
     }
-    advance(&mut runner, TICK * 5, &[], viewport())?;
+    let _ = advance(&mut runner, TICK * 5, &[], viewport())?;
     assert_eq!(snapshot(&session(&runner).game), snapshot(&expected));
     Ok(())
 }
@@ -76,7 +76,7 @@ fn key(key: PhysicalKeyCode) -> [InputEvent; 2] {
 }
 
 fn press(runner: &mut HeadlessRunner<Action>, code: PhysicalKeyCode) -> LogicResult {
-    advance(runner, Duration::ZERO, &key(code), viewport())?;
+    let _ = advance(runner, Duration::ZERO, &key(code), viewport())?;
     Ok(())
 }
 
@@ -109,7 +109,7 @@ fn started() -> LogicResult<(HeadlessRunner<Action>, Game)> {
     let mut runner = build()?;
     let cell = home(&session(&runner).game);
     let (x, y) = layout::cell_center(cell);
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &click(x, y, viewport()),
@@ -166,7 +166,7 @@ fn zero_tick_home_click_uses_its_own_pointer_and_viewport() -> LogicResult {
 fn missing_pointer_water_and_letterbox_clicks_do_not_choose_a_home() -> LogicResult {
     let mut runner = build()?;
     let initial = snapshot(&session(&runner).game);
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -176,7 +176,7 @@ fn missing_pointer_water_and_letterbox_clicks_do_not_choose_a_home() -> LogicRes
         viewport(),
     )?;
     let (x, y) = layout::cell_center(0);
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &click(x, y, viewport()),
@@ -184,7 +184,7 @@ fn missing_pointer_water_and_letterbox_clicks_do_not_choose_a_home() -> LogicRes
     )?;
     let portrait = LogicalViewport::new(400.0, 1000.0)?;
     let sample = PointerSample::new(LogicalScreenPosition::new(200.0, 2.0), portrait)?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -207,7 +207,7 @@ fn one_click_dispatches_once_and_catch_up_does_not_repeat_it() -> LogicResult {
         .position(|&owner| owner == NEUTRAL)
         .unwrap();
     let (x, y) = layout::cell_center(neutral);
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -226,7 +226,7 @@ fn one_click_dispatches_once_and_catch_up_does_not_repeat_it() -> LogicResult {
         }
         assert_eq!(snapshot(&session(&runner).game), snapshot(&expected));
     }
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[InputEvent::mouse_button(
@@ -256,7 +256,7 @@ fn pause_owns_simultaneous_orders_in_either_event_order() -> LogicResult {
         } else {
             events.extend(key(PhysicalKeyCode::KeyP));
         }
-        advance(&mut runner, Duration::ZERO, &events, viewport())?;
+        let _ = advance(&mut runner, Duration::ZERO, &events, viewport())?;
         assert!(session(&runner).paused);
         assert_eq!(snapshot(&session(&runner).game), snapshot(&expected));
         let report = advance(&mut runner, TICK * 8, &[], viewport())?;
@@ -285,17 +285,17 @@ fn restart_discards_same_frame_pause_cheats_and_start_click() -> LogicResult {
     ] {
         events.extend(key(code));
     }
-    advance(&mut runner, Duration::ZERO, &events, viewport())?;
+    let _ = advance(&mut runner, Duration::ZERO, &events, viewport())?;
     assert_eq!(snapshot(&session(&runner).game), snapshot(&initial));
     assert!(!session(&runner).paused);
     assert!(!session(&runner).cheats);
     assert!(!session(&runner).assisted);
     assert_eq!(session(&runner).percent, 25);
-    advance(&mut runner, TICK, &[], viewport())?;
+    let _ = advance(&mut runner, TICK, &[], viewport())?;
     assert_eq!(snapshot(&session(&runner).game), snapshot(&initial));
     let mut events = key(PhysicalKeyCode::KeyR).to_vec();
     events.extend(key(PhysicalKeyCode::KeyN));
-    advance(&mut runner, Duration::ZERO, &events, viewport())?;
+    let _ = advance(&mut runner, Duration::ZERO, &events, viewport())?;
     assert_eq!(
         snapshot(&session(&runner).game),
         snapshot(&Game::new(SEED + 1))
@@ -313,7 +313,7 @@ fn debug_is_read_only_including_the_future_random_sequence() -> LogicResult {
     press(&mut runner, PhysicalKeyCode::Space)?;
     expected.expand(25)?;
     for _ in 0..5 {
-        advance(&mut runner, TICK * 8, &[], viewport())?;
+        let _ = advance(&mut runner, TICK * 8, &[], viewport())?;
         for _ in 0..8 {
             expected.tick();
         }
@@ -373,7 +373,7 @@ fn armed_ai_toggle_and_forced_win_are_explicit_and_terminal() -> LogicResult {
     press(&mut runner, PhysicalKeyCode::F8)?;
     assert_eq!(session(&runner).game.phase(), Phase::Won);
     let won = snapshot(&session(&runner).game);
-    advance(&mut runner, TICK * 8, &[], viewport())?;
+    let _ = advance(&mut runner, TICK * 8, &[], viewport())?;
     assert_eq!(snapshot(&session(&runner).game), won);
     Ok(())
 }
@@ -384,7 +384,7 @@ fn single_step_only_advances_paused_game_once_per_press() -> LogicResult {
     press(&mut runner, PhysicalKeyCode::F9)?;
     assert_eq!(snapshot(&session(&runner).game), snapshot(&expected));
     press(&mut runner, PhysicalKeyCode::KeyP)?;
-    advance(
+    let _ = advance(
         &mut runner,
         TICK * 8,
         &[InputEvent::key(PhysicalKeyCode::F9, ButtonState::Pressed)],
@@ -392,9 +392,9 @@ fn single_step_only_advances_paused_game_once_per_press() -> LogicResult {
     )?;
     expected.tick();
     assert_eq!(snapshot(&session(&runner).game), snapshot(&expected));
-    advance(&mut runner, TICK * 8, &[], viewport())?;
+    let _ = advance(&mut runner, TICK * 8, &[], viewport())?;
     assert_eq!(snapshot(&session(&runner).game), snapshot(&expected));
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[InputEvent::key(PhysicalKeyCode::F9, ButtonState::Released)],
@@ -413,7 +413,7 @@ fn slider_release_endpoint_survives_later_motion_and_letterboxing() -> LogicResu
     let portrait = LogicalViewport::new(720.0, 1000.0)?;
     let x = layout::SLIDER.x;
     let y = layout::SLIDER.y + 20.0;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[

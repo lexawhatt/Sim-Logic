@@ -111,7 +111,7 @@ fn idle_frames(
     frames: usize,
 ) -> LogicResult {
     for _ in 0..frames {
-        advance(runner, viewport, &[])?;
+        let _ = advance(runner, viewport, &[])?;
     }
     Ok(())
 }

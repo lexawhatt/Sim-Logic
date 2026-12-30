@@ -120,7 +120,7 @@ fn shared_example_bounds_one_batch_and_total_live_markers_and_clear_wins() -> Lo
     assert_eq!(cleared.despawned(), game::MAX_MARKERS);
     assert_eq!(cleared.spawned(), 0);
     assert_eq!(runner.components::<game::PlacedMarker>().count(), 0);
-    advance(
+    let _ = advance(
         &mut runner,
         FIXED_STEP,
         &[
@@ -144,7 +144,7 @@ fn shared_example_ignores_clicks_until_a_pointer_sample_is_known() -> LogicResul
         )],
     )?;
     assert_eq!(unknown.spawned(), 0);
-    advance(
+    let _ = advance(
         &mut runner,
         FIXED_STEP,
         &[

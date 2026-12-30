@@ -7,13 +7,13 @@ use super::support::*;
 #[test]
 fn zero_tick_cancellation_reaches_fixed_once_with_the_same_metadata_and_token() -> LogicResult {
     let mut runner = runner(16, false)?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[key(PhysicalKeyCode::Space, ButtonState::Pressed)],
     )?;
     let press = last_frame(&runner)?.presses[0];
-    advance(&mut runner, Duration::ZERO, &[InputEvent::FocusLost])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[InputEvent::FocusLost])?;
     let cancellation = last_frame(&runner)?.releases[0];
     assert_ne!(press.intent(), cancellation.intent());
     assert_eq!(
@@ -46,7 +46,7 @@ fn zero_tick_cancellation_reaches_fixed_once_with_the_same_metadata_and_token() 
 #[test]
 fn paused_cancellation_is_frame_visible_but_not_replayed_when_fixed_resumes() -> LogicResult {
     let mut runner = runner(16, false)?;
-    advance(
+    let _ = advance(
         &mut runner,
         STEP,
         &[
@@ -55,14 +55,14 @@ fn paused_cancellation_is_frame_visible_but_not_replayed_when_fixed_resumes() ->
             mouse(MouseButton::Left, ButtonState::Pressed),
         ],
     )?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[key(PhysicalKeyCode::KeyW, ButtonState::Pressed)],
     )?;
     let fixed_count = probe(&runner)?.fixed.len();
     runner.set_paused(true);
-    advance(&mut runner, Duration::ZERO, &[InputEvent::FocusLost])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[InputEvent::FocusLost])?;
     let frame = last_frame(&runner)?;
     assert_eq!(frame.releases.len(), 3);
     assert!(
@@ -79,7 +79,7 @@ fn paused_cancellation_is_frame_visible_but_not_replayed_when_fixed_resumes() ->
     assert!(last_frame(&runner)?.releases.is_empty());
 
     runner.set_paused(false);
-    advance(&mut runner, STEP, &[])?;
+    let _ = advance(&mut runner, STEP, &[])?;
     assert_eq!(probe(&runner)?.fixed.len(), fixed_count + 1);
     let fixed = probe(&runner)?
         .fixed
@@ -149,7 +149,7 @@ fn cancellation_intent_can_replace_world_but_cannot_be_revived_after_replacement
     })?;
     let mut runner = application.build_headless(first)?;
     let old_generation = runner.world_generation();
-    advance(
+    let _ = advance(
         &mut runner,
         STEP,
         &[key(PhysicalKeyCode::Space, ButtonState::Pressed)],
@@ -179,7 +179,7 @@ fn cancellation_intent_can_replace_world_but_cannot_be_revived_after_replacement
     assert_eq!(runner.active_world_name(), "after-cancellation");
     assert!(last_frame(&runner)?.presses.is_empty());
     assert!(last_frame(&runner)?.releases.is_empty());
-    advance(&mut runner, STEP, &[])?;
+    let _ = advance(&mut runner, STEP, &[])?;
     let fixed = probe(&runner)?
         .fixed
         .last()
@@ -190,7 +190,7 @@ fn cancellation_intent_can_replace_world_but_cannot_be_revived_after_replacement
         "old generation cancellation must not be delivered in the new world"
     );
 
-    advance(
+    let _ = advance(
         &mut runner,
         STEP,
         &[key(PhysicalKeyCode::Space, ButtonState::Pressed)],

@@ -1,6 +1,6 @@
 //! Application configuration and immutable registry construction.
 
-use std::{error::Error, fmt, sync::Arc};
+use std::{error::Error, fmt};
 
 use bevy_ecs::{component::Component, entity_disabling::Disabled, system::SystemParamFunction};
 
@@ -24,8 +24,8 @@ use crate::{
     resources::{ApplicationResourceError, ApplicationResourceRegistry},
     screen::{ScreenImageVisual, ScreenRectangleVisual},
     system::{
-        Stage, StageFactories, SupportedSystemParamTuple, register_system_application_resources,
-        register_system_events,
+        Stage, StageFactories, SupportedSystemParamTuple, SystemLocation, SystemRegistration,
+        SystemSetupError, register_system_application_resources, register_system_events,
     },
     three_d::{CuboidVisual3d, ThreeDRenderLimits},
     time::TimeConfig,
@@ -91,7 +91,9 @@ impl AppConfig {
         self
     }
 
-    /// Replaces the maximum managed entity count.
+    /// Limits the live managed entities after each committed stage and during
+    /// factory construction. A validated batch runs in command order, so a
+    /// spawn followed by a despawn can temporarily exceed this final count.
     pub fn set_entity_limit(&mut self, limit: usize) -> Result<&mut Self, AppConfigError> {
         if limit == 0 {
             return Err(AppConfigError::ZeroEntityLimit);
@@ -124,6 +126,8 @@ impl AppConfig {
     /// A frame exceeding any bound is rejected before input state changes.
     /// Generated edges include synthetic mouse releases on pointer leave;
     /// their frame bound still applies while fixed updates are paused.
+    /// A binding reset can additionally cancel each previously held control
+    /// once, independently of this limit. It clears the old fixed queue.
     pub fn set_input_event_limit(&mut self, limit: usize) -> Result<&mut Self, AppConfigError> {
         if limit == 0 {
             return Err(AppConfigError::ZeroInputEventLimit);
@@ -159,7 +163,30 @@ impl AppConfig {
         Ok(self)
     }
 
-    /// Replaces renderer-independent extraction and presentation limits.
+    /// Reads the current renderer-independent extraction and presentation limits.
+    pub const fn render_limits(&self) -> RenderLimits {
+        self.render
+    }
+
+    /// Updates the current limits in one call, preserving settings made by
+    /// other setup modules unless the callback explicitly replaces them.
+    ///
+    /// ```
+    /// use sim_logic::prelude::*;
+    /// let mut config = AppConfig::default();
+    /// config.update_render_limits(|l| l.with_max_screen_images(1));
+    /// config.update_render_limits(|l| l.with_max_screen_rectangles(2));
+    /// assert_eq!(config.render_limits().max_screen_images(), 1);
+    /// ```
+    pub fn update_render_limits(
+        &mut self,
+        update: impl FnOnce(RenderLimits) -> RenderLimits,
+    ) -> &mut Self {
+        self.set_render_limits(update(self.render))
+    }
+
+    /// Replaces all renderer-independent extraction and presentation limits.
+    /// Use [`Self::update_render_limits`] for independent setup modules.
     pub fn set_render_limits(&mut self, limits: RenderLimits) -> &mut Self {
         self.render = limits;
         self
@@ -220,10 +247,6 @@ impl AppConfig {
 
     pub(crate) const fn application_resource_limit(self) -> usize {
         self.application_resource_limit
-    }
-
-    pub(crate) const fn render(self) -> RenderLimits {
-        self.render
     }
 }
 
@@ -332,7 +355,7 @@ pub(crate) type WorldFactory =
 pub(crate) struct RegisteredWorldFactory {
     pub(crate) id: WorldFactoryId,
     pub(crate) diagnostic_name: String,
-    pub(crate) factory: Arc<WorldFactory>,
+    pub(crate) factory: Box<WorldFactory>,
 }
 
 /// Mutable pre-startup builder for one typed Sim;Logic application.
@@ -349,6 +372,7 @@ pub struct Application<A: Action> {
     pub(crate) crab_image: Option<ImageAssetId>,
     pub(crate) bindings: ActionBindings<A>,
     pub(crate) factories: Vec<RegisteredWorldFactory>,
+    pub(crate) system_setup_error: Option<SystemSetupError>,
     pub(crate) startup: StageFactories,
     pub(crate) fixed: StageFactories,
     pub(crate) frame: StageFactories,
@@ -439,6 +463,7 @@ impl<A: Action> Application<A> {
             crab_image: None,
             bindings: ActionBindings::new(),
             factories: Vec::new(),
+            system_setup_error: None,
             startup: StageFactories::default(),
             fixed: StageFactories::default(),
             frame: StageFactories::default(),
@@ -658,7 +683,7 @@ impl<A: Action> Application<A> {
         self.factories.push(RegisteredWorldFactory {
             id,
             diagnostic_name,
-            factory: Arc::new(factory),
+            factory: Box::new(factory),
         });
         Ok(id)
     }
@@ -849,6 +874,10 @@ impl<A: Action> Application<A> {
 
     /// Registers a recreatable System in explicit execution order.
     ///
+    /// This fluent API retains the first invalid registration and returns it
+    /// when building the runner, before invoking any World factory. Use
+    /// [`Self::try_add_system`] for an immediate, recoverable error.
+    ///
     /// The supplied function or closure must be cloneable because every World
     /// generation receives a fresh Bevy System instance.
     /// Captured values shared through interior mutability remain external to a
@@ -864,18 +893,8 @@ impl<A: Action> Application<A> {
         S: SystemParamFunction<FunctionMarker, In = (), Out = ()> + Clone + Send + Sync + 'static,
         S::Param: SupportedSystemParamTuple,
     {
-        register_system_events::<S::Param>(&mut self.events);
-        if stage != Stage::Startup {
-            register_system_application_resources::<S::Param>(
-                &mut self.application_resources,
-                stage,
-                std::any::type_name::<S>(),
-            );
-        }
-        match stage {
-            Stage::Startup => self.startup.add(system),
-            Stage::FixedUpdate => self.fixed.add(system),
-            Stage::FrameUpdate => self.frame.add(system),
+        if let Err(error) = self.try_add_system(stage, system) {
+            self.system_setup_error.get_or_insert(error);
         }
         self
     }
@@ -886,9 +905,9 @@ impl<A: Action> Application<A> {
     /// discards every [`crate::commands::LogicCommands`] operation queued by
     /// that stage. It is not a transaction: direct component and Resource
     /// mutations performed before the error remain in an active World. On a
-    /// failed fixed tick, the runtime restores only the previous interpolation
-    /// endpoints; current [`Transform2d`] and [`ActiveCamera2d`] values remain
-    /// mutated.
+    /// failed fixed tick, the runtime snaps interpolation endpoints to the
+    /// current [`Transform2d`] and [`ActiveCamera2d`] values, including any
+    /// direct writes made by the failed tick.
     ///
     /// A Startup error instead discards the complete isolated World candidate.
     /// The error is formatted only on the failing path and is exposed through
@@ -911,20 +930,208 @@ impl<A: Action> Application<A> {
         S::Param: SupportedSystemParamTuple,
         E: fmt::Display + 'static,
     {
-        register_system_events::<S::Param>(&mut self.events);
-        if stage != Stage::Startup {
-            register_system_application_resources::<S::Param>(
-                &mut self.application_resources,
-                stage,
-                std::any::type_name::<S>(),
-            );
-        }
-        match stage {
-            Stage::Startup => self.startup.add_fallible(system),
-            Stage::FixedUpdate => self.fixed.add_fallible(system),
-            Stage::FrameUpdate => self.frame.add_fallible(system),
+        if let Err(error) = self.try_add_fallible_system(stage, system) {
+            self.system_setup_error.get_or_insert(error);
         }
         self
+    }
+
+    /// Inspects the ordered registrations for one stage before starting the
+    /// runner. A global registration has no World restriction. The actual
+    /// execution order omits registrations scoped to other factory handles.
+    pub fn schedule(&self, stage: Stage) -> impl ExactSizeIterator<Item = &SystemRegistration> {
+        match stage {
+            Stage::Startup => &self.startup,
+            Stage::FixedUpdate => &self.fixed,
+            Stage::FrameUpdate => &self.frame,
+        }
+        .schedule()
+    }
+
+    fn register_system<P: SupportedSystemParamTuple>(
+        &mut self,
+        world: Option<WorldFactoryId>,
+        stage: Stage,
+        system: &'static str,
+    ) -> Result<(&mut StageFactories, SystemRegistration), SystemSetupError> {
+        if let Some(factory) = world
+            && self
+                .factories
+                .get(factory.slot() as usize)
+                .is_none_or(|entry| entry.id != factory)
+        {
+            return Err(SystemSetupError::InvalidFactory { factory });
+        }
+        let factories = match stage {
+            Stage::Startup => &mut self.startup,
+            Stage::FixedUpdate => &mut self.fixed,
+            Stage::FrameUpdate => &mut self.frame,
+        };
+        let registration = SystemRegistration::new::<P>(SystemLocation {
+            stage,
+            index: factories.schedule().len(),
+            system,
+            world,
+        });
+        registration.validate::<A>()?;
+        register_system_events::<P>(&mut self.events);
+        register_system_application_resources::<P>(
+            &mut self.application_resources,
+            registration.location,
+        );
+        Ok((factories, registration))
+    }
+
+    /// Checks and appends a global infallible System. Parameter errors leave
+    /// all registries unchanged, allowing a corrected retry. World-dependent
+    /// access checks still run during isolated candidate preparation.
+    pub fn try_add_system<FunctionMarker: 'static, S>(
+        &mut self,
+        stage: Stage,
+        system: S,
+    ) -> Result<&mut Self, SystemSetupError>
+    where
+        S: SystemParamFunction<FunctionMarker, In = (), Out = ()> + Clone + Send + Sync + 'static,
+        S::Param: SupportedSystemParamTuple,
+    {
+        let (factories, registration) =
+            self.register_system::<S::Param>(None, stage, std::any::type_name::<S>())?;
+        factories.push(registration, system);
+        Ok(self)
+    }
+
+    /// Appends one infallible System to a stage only for generations of
+    /// `world`. Global and scoped Systems share registration order. An unknown
+    /// factory or invalid parameter list leaves all registries unchanged.
+    /// Required World Resources are checked during candidate preparation.
+    pub fn add_system_for<FunctionMarker: 'static, S>(
+        &mut self,
+        world: WorldFactoryId,
+        stage: Stage,
+        system: S,
+    ) -> Result<&mut Self, SystemSetupError>
+    where
+        S: SystemParamFunction<FunctionMarker, In = (), Out = ()> + Clone + Send + Sync + 'static,
+        S::Param: SupportedSystemParamTuple,
+    {
+        let (factories, registration) =
+            self.register_system::<S::Param>(Some(world), stage, std::any::type_name::<S>())?;
+        factories.push(registration, system);
+        Ok(self)
+    }
+
+    /// Registers an infallible FixedUpdate System only for generations of
+    /// `world`, with the checks and ordering of [`Self::add_system_for`].
+    pub fn add_fixed_system_for<FunctionMarker: 'static, S>(
+        &mut self,
+        world: WorldFactoryId,
+        system: S,
+    ) -> Result<&mut Self, SystemSetupError>
+    where
+        S: SystemParamFunction<FunctionMarker, In = (), Out = ()> + Clone + Send + Sync + 'static,
+        S::Param: SupportedSystemParamTuple,
+    {
+        self.add_system_for(world, Stage::FixedUpdate, system)
+    }
+
+    /// Registers an infallible FrameUpdate System only for generations of
+    /// `world`, with the checks and ordering of [`Self::add_system_for`].
+    pub fn add_frame_system_for<FunctionMarker: 'static, S>(
+        &mut self,
+        world: WorldFactoryId,
+        system: S,
+    ) -> Result<&mut Self, SystemSetupError>
+    where
+        S: SystemParamFunction<FunctionMarker, In = (), Out = ()> + Clone + Send + Sync + 'static,
+        S::Param: SupportedSystemParamTuple,
+    {
+        self.add_system_for(world, Stage::FrameUpdate, system)
+    }
+
+    /// Checks and appends a global fallible System. Parameter errors leave
+    /// all registries unchanged, allowing a corrected retry. World-dependent
+    /// access checks still run during isolated candidate preparation.
+    pub fn try_add_fallible_system<FunctionMarker: 'static, S, E>(
+        &mut self,
+        stage: Stage,
+        system: S,
+    ) -> Result<&mut Self, SystemSetupError>
+    where
+        S: SystemParamFunction<FunctionMarker, In = (), Out = Result<(), E>>
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        S::Param: SupportedSystemParamTuple,
+        E: fmt::Display + 'static,
+    {
+        let (factories, registration) =
+            self.register_system::<S::Param>(None, stage, std::any::type_name::<S>())?;
+        factories.push_fallible(registration, system);
+        Ok(self)
+    }
+
+    /// Appends one fallible System to a stage only for generations of
+    /// `world`. Global and scoped Systems share registration order. An unknown
+    /// factory or invalid parameter list leaves all registries unchanged.
+    /// Required World Resources are checked during candidate preparation.
+    pub fn add_fallible_system_for<FunctionMarker: 'static, S, E>(
+        &mut self,
+        world: WorldFactoryId,
+        stage: Stage,
+        system: S,
+    ) -> Result<&mut Self, SystemSetupError>
+    where
+        S: SystemParamFunction<FunctionMarker, In = (), Out = Result<(), E>>
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        S::Param: SupportedSystemParamTuple,
+        E: fmt::Display + 'static,
+    {
+        let (factories, registration) =
+            self.register_system::<S::Param>(Some(world), stage, std::any::type_name::<S>())?;
+        factories.push_fallible(registration, system);
+        Ok(self)
+    }
+
+    /// Registers a fallible FixedUpdate System only for generations of
+    /// `world`, with the checks and ordering of [`Self::add_fallible_system_for`].
+    pub fn add_fallible_fixed_system_for<FunctionMarker: 'static, S, E>(
+        &mut self,
+        world: WorldFactoryId,
+        system: S,
+    ) -> Result<&mut Self, SystemSetupError>
+    where
+        S: SystemParamFunction<FunctionMarker, In = (), Out = Result<(), E>>
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        S::Param: SupportedSystemParamTuple,
+        E: fmt::Display + 'static,
+    {
+        self.add_fallible_system_for(world, Stage::FixedUpdate, system)
+    }
+
+    /// Registers a fallible FrameUpdate System only for generations of
+    /// `world`, with the checks and ordering of [`Self::add_fallible_system_for`].
+    pub fn add_fallible_frame_system_for<FunctionMarker: 'static, S, E>(
+        &mut self,
+        world: WorldFactoryId,
+        system: S,
+    ) -> Result<&mut Self, SystemSetupError>
+    where
+        S: SystemParamFunction<FunctionMarker, In = (), Out = Result<(), E>>
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        S::Param: SupportedSystemParamTuple,
+        E: fmt::Display + 'static,
+    {
+        self.add_fallible_system_for(world, Stage::FrameUpdate, system)
     }
 
     /// Copies the current setup bindings for use with [`crate::input::BindingControls`].

@@ -1,4 +1,7 @@
-use crate::input::{Action, ActionEdge, ButtonState, InputControl, MouseButton};
+use crate::{
+    identity::WorldGeneration,
+    input::{Action, ActionEdge, ButtonState, FrameInput, InputControl, MouseButton},
+};
 
 mod events;
 pub use events::{PointerButtonCancellation, PointerButtonEvent, PointerButtonOutcome};
@@ -28,13 +31,14 @@ enum Capture<T> {
 /// Target liveness and overlap priority belong to the caller. Invalidate capture
 /// with [`Self::cancel`] when the target is removed, disabled or made ineligible.
 /// Use generation-qualified IDs such as [`crate::identity::LogicEntity`] for ECS
-/// targets. Prefer a World-local Resource recreated on replacement; a persistent
-/// controller must be cancelled at world changes and continue receiving release
-/// boundaries. Keeping a controller in an inactive world can miss its release.
+/// targets. A skipped or interrupted FrameUpdate and a World replacement
+/// invalidate prior capture before the next edge. Call [`Self::begin_frame`]
+/// even on empty frames to clear held styling immediately on resumed delivery.
 #[derive(Debug)]
 pub struct PointerButton<T: Copy + Eq> {
     button: MouseButton,
     capture: Capture<T>,
+    delivery: Option<(WorldGeneration, u64)>,
 }
 
 impl<T: Copy + Eq> PointerButton<T> {
@@ -44,6 +48,7 @@ impl<T: Copy + Eq> PointerButton<T> {
         Self {
             button,
             capture: Capture::Idle,
+            delivery: None,
         }
     }
 
@@ -74,6 +79,27 @@ impl<T: Copy + Eq> PointerButton<T> {
         Some(target)
     }
 
+    /// Clears an obsolete gesture before processing the current FrameUpdate.
+    ///
+    /// Returns the captured target for caller-owned cleanup on the first frame
+    /// after an interruption, including an empty frame. [`Self::process`] checks
+    /// the same boundary automatically before handling any new edge.
+    pub fn begin_frame<A: Action>(&mut self, input: &FrameInput<'_, A>) -> Option<T> {
+        self.sync_delivery(input.delivery())
+    }
+
+    fn sync_delivery(&mut self, delivery: Option<(WorldGeneration, u64)>) -> Option<T> {
+        if self.delivery == delivery {
+            return None;
+        }
+        self.delivery = delivery;
+        let old = self.captured();
+        if !matches!(self.capture, Capture::Suppressed) {
+            self.capture = Capture::Idle;
+        }
+        old
+    }
+
     /// Interprets one ordered edge using its caller-selected eligible hit target.
     ///
     /// Compute `hit` from this edge's sample, not the frame's latest pointer.
@@ -92,32 +118,31 @@ impl<T: Copy + Eq> PointerButton<T> {
         edge: ActionEdge<A>,
         hit: Option<T>,
     ) -> PointerButtonOutcome<T> {
+        self.sync_delivery(Some(edge.delivery()));
         if edge.control() != InputControl::MouseButton(self.button) {
             return outcome(false, None);
         }
         match edge.state() {
-            ButtonState::Pressed => match self.capture {
-                Capture::Target(_) | Capture::Suppressed => outcome(true, None),
-                Capture::Outside => outcome(false, None),
-                Capture::Idle => {
-                    if let Some((target, pointer)) = hit.zip(edge.pointer())
-                        && pointer.is_inside_viewport()
-                    {
-                        self.capture = Capture::Target(target);
-                        outcome(
-                            true,
-                            Some(PointerButtonEvent::Pressed {
-                                target,
-                                pointer,
-                                intent: edge.intent(),
-                            }),
-                        )
-                    } else {
-                        self.capture = Capture::Outside;
-                        outcome(false, None)
-                    }
+            // The runtime suppresses repeats. A new press is a fresh gesture,
+            // even if an explicitly suppressed release was never delivered.
+            ButtonState::Pressed => {
+                if let Some((target, pointer)) = hit.zip(edge.pointer())
+                    && pointer.is_inside_viewport()
+                {
+                    self.capture = Capture::Target(target);
+                    outcome(
+                        true,
+                        Some(PointerButtonEvent::Pressed {
+                            target,
+                            pointer,
+                            intent: edge.intent(),
+                        }),
+                    )
+                } else {
+                    self.capture = Capture::Outside;
+                    outcome(false, None)
                 }
-            },
+            }
             ButtonState::Released => {
                 let capture = std::mem::replace(&mut self.capture, Capture::Idle);
                 match capture {
