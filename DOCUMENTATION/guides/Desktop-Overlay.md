@@ -2,6 +2,11 @@
 
 [Documentation](../README.md) / Application guides
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - enable `desktop`.
+Add `text` for the example. Run the [KWin setup](#configure-and-run) first.
+Compare Display and Menu by clicking the same position twice. A misspelled
+output name stops startup with `MonitorUnavailable`.
+
 The 0.3 host can create one transparent, undecorated window and
 switch the whole window between Display and Menu interaction. Published Logic 0.3 uses registry
 Engine 0.6.0 for alpha composition. Ordinary desktop configurations stay opaque.
@@ -54,16 +59,15 @@ require external KWin configuration; they do not imply that configuration exists
 ```rust
 use sim_logic::prelude::*;
 
-fn configure() -> LogicResult {
-let mut desktop = DesktopConfig::new("My overlay", 640.0, 240.0)?;
-desktop.set_overlay(Some(DesktopOverlayConfig::kwin_rules(
-    "org.example.my_overlay", "eDP-1",
-)?));
-let sender = desktop.command_sender();
-// Register WindowControls::default() as an application resource before running.
-// Set WorldBackground to Color::rgba(0.0, 0.0, 0.0, 0.0).
-let _ = sender;
-Ok(())
+fn main() -> LogicResult {
+    let mut desktop = DesktopConfig::new("My overlay", 640.0, 240.0)?;
+    desktop.set_overlay(Some(DesktopOverlayConfig::kwin_rules(
+        "org.example.my_overlay", "eDP-1",
+    )?));
+    let _sender = desktop.command_sender();
+    // Register WindowControls::default() before starting the event loop.
+    // Set WorldBackground to Color::rgba(0.0, 0.0, 0.0, 0.0).
+    Ok(())
 }
 ```
 
@@ -117,7 +121,10 @@ Native input-region failure likewise stops with a typed error.
 one matching event-loop wake. It returns `NotRunning`, `Full`, `Busy` or `Closed`
 when it cannot enqueue; callers should retain intent or retry with a bounded
 policy. Success means enqueued, not applied. Pending work can be lost on exit.
-The sender is single-use with its host; cloning the config shares that channel.
+The sender is single-use with its host. Cloning the config shares that
+channel. `NotRunning` means the event loop has yet to attach. Startup failure
+(including missing `WindowControls`), shutdown and mailbox failure return
+`Closed`. Stop retrying that sender. Use a fresh config for a new host.
 
 The native callback consumes the command outside Systems even while rendering
 is waiting or occluded. Input cancellation reaches the next logical update.

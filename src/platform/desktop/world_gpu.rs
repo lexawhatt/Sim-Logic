@@ -85,7 +85,7 @@ impl Resources {
             texture_uploads: uploads,
             ..Default::default()
         };
-        let views = pass.map_or(&[][..], |p| p.views.as_slice());
+        let views = pass.map_or(&[][..], WorldPass::views);
         let sprites = frame.resolved_world_sprites();
         let split = !views.is_empty() || !sprites.is_empty();
         self.primitives.clear();

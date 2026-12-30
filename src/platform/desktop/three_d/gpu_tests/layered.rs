@@ -114,10 +114,10 @@ fn prepare(
         .extracted_frame()
         .and_then(|frame| frame.three_d())
         .ok_or(DesktopThreeDError::InvalidCache)?;
+    let plan = cache.plan_layered(renderer, snapshot, limits)?;
     cache.prepare_layered(
         renderer,
-        snapshot,
-        limits,
+        plan,
         DesktopLayeredProvenance {
             frame_index: device,
             world: runner.world_generation(),
@@ -242,7 +242,48 @@ pub(super) fn run(renderer: &mut WgpuRenderer) -> LogicResult {
             first.target_bytes
         );
     }
+    let output =
+        renderer.create_render_target_with_budget(96, 64, RenderTargetBudget::new(65536, 65536))?;
+    let verify_ui = |renderer: &mut WgpuRenderer,
+                     cache: &DesktopThreeD,
+                     images: &mut DesktopImages,
+                     frame_id|
+     -> LogicResult {
+        images::present_to_target(
+            renderer,
+            runner.extracted_frame().ok_or("snapshot")?,
+            runner.image_assets(),
+            images,
+            FrameBudget::default(),
+            (cache.color_target(), &output),
+        )
+        .map_err(|error| format!("resized composition: {error:?}"))?;
+        let capture = renderer.capture_render_target(
+            &output,
+            CaptureCorrelation {
+                frame_id,
+                texture_revision: 0,
+            },
+            1024 * 1024,
+            Duration::from_secs(5),
+        )?;
+        let first = (4 * 96 + 4) * 4;
+        let expected = if format!("{:?}", capture.format()).starts_with("Bgra") {
+            [255, 0, 0]
+        } else {
+            [0, 0, 255]
+        };
+        assert_eq!(
+            &capture.pixels()[first..first + 3],
+            &expected,
+            "current UI after resize"
+        );
+        Ok(())
+    };
+    verify_ui(renderer, &cache, &mut images, 1)?;
     let resized = prepare(&mut cache, renderer, &runner, L, 0)?;
+    verify_ui(renderer, &cache, &mut images, 2)?;
+    drop(output);
     assert_eq!(resized.target_action, LayeredTargetAction::Replaced);
     assert_eq!(
         resized.peak_target_bytes,

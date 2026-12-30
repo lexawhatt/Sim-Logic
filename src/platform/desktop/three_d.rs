@@ -231,7 +231,8 @@ impl Error for DesktopThreeDError {
 /// Initial resource creation and ordinary frame uniforms are not included.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DesktopThreeDUpdates {
-    /// Accepted mesh revision count, including alias detachment and growth.
+    /// Accepted dynamic mesh revisions, including alias detachment and growth.
+    /// Rebinding to an already resident revision requires no upload and is excluded.
     pub mesh_updates: usize,
     /// Bytes uploaded by accepted mesh revisions.
     pub mesh_upload_bytes: usize,
@@ -343,15 +344,30 @@ impl DesktopThreeD {
             self.layered_active = layered;
         }
     }
+    pub(super) fn plan_layered<'a>(
+        &mut self,
+        renderer: &mut WgpuRenderer,
+        snapshot: ThreeDSnapshot<'a>,
+        limits: ThreeDRenderLimits,
+    ) -> Result<layered::LayeredPlan<'a>, DesktopThreeDError> {
+        self.switch_mode(renderer, true);
+        self.layered.plan(renderer, snapshot, limits)
+    }
     pub(super) fn prepare_layered(
         &mut self,
         renderer: &mut WgpuRenderer,
-        snapshot: ThreeDSnapshot<'_>,
-        limits: ThreeDRenderLimits,
+        plan: layered::LayeredPlan<'_>,
         provenance: DesktopLayeredProvenance,
     ) -> Result<DesktopLayeredFrame, DesktopThreeDError> {
-        self.switch_mode(renderer, true);
-        self.layered.prepare(renderer, snapshot, limits, provenance)
+        self.layered.prepare(renderer, plan, provenance)
+    }
+    pub(super) fn retire_view(&mut self, renderer: &mut WgpuRenderer) {
+        // Keep ordinary 2D bindings warm in steady state. Only retiring a
+        // previously active 3D view can leave its chunks in the frame cache.
+        if self.layered_active || self.ordinary.scene.is_some() || self.target.get().is_some() {
+            renderer.clear_frame_cache();
+            self.clear();
+        }
     }
     pub(super) fn prepare(
         &mut self,

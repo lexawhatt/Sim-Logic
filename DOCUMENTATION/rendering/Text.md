@@ -2,6 +2,11 @@
 
 [Documentation](../README.md) / Rendering
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults and add `headless-text`.
+Keep defaults and add `text` for the window below. Look for both Latin
+and Cyrillic, then try another font in the headless program. A missing
+glyph can fail shaping even if the font file is valid.
+
 Register a font once, then put a `ScreenTextVisual` on an entity. Sim;Logic
 owns its application identity, label values, ordering, and desktop cache.
 Sim;Engine shapes the text, rasterizes glyphs, and renders it. There is no
@@ -32,7 +37,14 @@ For CPU font loading/shaping/rasterization primitives alone, use
 `--no-default-features --features fonts`. That separate feature does not
 enable labels, desktop hosting or GPU dependencies.
 
-```rust
+In a sibling application, add `features = ["headless-text"]` to the
+[headless dependency](../Getting-Started.md#use-the-development-branch).
+Copy this program into `src/main.rs` and run
+`cargo run -- ../Sim-Logic/tests/assets/text/DejaVuSans.ttf`. The test checks a
+nonzero advance and the exact text. Omitting the font path returns an error.
+
+<!-- run-with: tests/assets/text/DejaVuSans.ttf -->
+```rust,no_run
 use std::time::Duration;
 use sim_logic::prelude::*;
 
@@ -88,6 +100,84 @@ required even when all visible content is in screen coordinates. Text sources
 are disabled by default; registering a font does not silently enlarge source
 or frame limits.
 
+## Combine image and label budgets
+
+The [combined HUD test](../../tests/combined_budget.rs) places one 1x1 RGBA
+image and the labels `AB` and `Я` on one screen. DejaVu Sans produces three
+glyphs from these four UTF-8 bytes. To run the test from the repository root,
+use `cargo test --locked --no-default-features --features headless-text --test combined_budget`.
+
+Use `update_render_limits` to preserve settings made by another module.
+`set_render_limits` replaces the entire value. Calling a `with_...` method
+returns a new value, so keep its result.
+
+```rust
+use sim_logic::prelude::*;
+
+fn main() {
+    let mut config = AppConfig::default();
+    config.set_image_asset_limits(ImageAssetLimits::new(1, 1, 1, 4));
+    config.update_render_limits(|limits| limits.with_max_screen_images(1));
+    config.set_text_limits(TextLimits::new(1, 8 * 1024 * 1024));
+    config.update_render_limits(|limits| {
+        limits.with_max_screen_texts(2)
+            .with_max_screen_text_bytes(4)
+            .with_max_screen_text_glyphs(3)
+    });
+    config.update_render_limits(|limits| {
+        limits.with_frame_limits(FrameLimits::new(8, 64, 50_000, 8 << 20, 8 << 20, 64))
+    });
+    assert_eq!(config.render_limits().max_screen_images(), 1);
+    assert_eq!(config.render_limits().max_screen_texts(), 2);
+}
+```
+
+Reduce just one limit in the working setup. For the font-byte case the test
+uses the actual file length as the initial limit.
+
+| Reduced allowance | Stage | Error |
+| --- | --- | --- |
+| 0 image assets | Registration | `ImageLimitExceeded` |
+| 0 texels in either dimension | Registration | `DimensionsExceeded`, requested 1 by 1 |
+| 3 pixel bytes | Registration | `PixelByteLimitExceeded` |
+| 0 fonts | Registration | `FontLimitExceeded` |
+| One byte below the font length | Registration | `FontByteLimitExceeded` |
+| 0 screen images | Initial extraction | `ScreenImageLimitExceeded` |
+| 1 screen text | Initial extraction | `ScreenTextLimitExceeded` |
+| 3 UTF-8 bytes | Initial extraction | `ScreenTextBytesLimitExceeded`, requested 4 |
+| 2 glyphs | Initial extraction | `ScreenTextGlyphLimitExceeded`, requested 3 |
+
+### Add a background and admit the composed frame
+
+The [desktop admission test](../../src/platform/desktop/composition_tests.rs)
+adds a square-corner rectangle behind the same image and labels. Run
+`cargo test --locked --features text --lib combined_hud_distinguishes_geometry_and_composition_limits`.
+This checks the desktop calculations before allocating GPU resources.
+
+Allow at least one rectangle and one command in the
+[screen scene](Screen-HUD.md#drawing-order-and-limits). The rectangle needs
+12 estimated vertices. Lowering the scene allowance to 11 produces
+`ScreenScene(BudgetExceeded)` for `TessellatedVertices` during extraction.
+
+With Streaming geometry, an opaque surface and text batching, the empty
+World, rectangle, image and two adjacent labels produce four passes. The
+labels share one clip, font atlas and draw. This is the exact Logic preflight
+for that layout. Lowering any column by one gives a composition
+`BudgetExceeded` naming that resource.
+
+| Resource | Required | Rejected limit | Cost |
+| --- | ---: | ---: | --- |
+| Passes | 4 | 3 | World, rectangle, icon, text |
+| Commands | 3 | 2 | The empty World adds no commands |
+| Vertices | 36 | 35 | 12 for geometry, 6 for the icon, 18 for three glyphs |
+| UploadBytes | 960 | 959 | 12 streaming vertices at 80 bytes each |
+| TextureBytes | 4,194,308 | 4,194,307 | One 1024 by 1024 RGBA atlas plus a 4-byte icon |
+| DrawCalls | 3 | 2 | Geometry, icon, text |
+
+Keep headroom in the application as shown above. Engine checks additional
+work such as uniform uploads during submission. A successful preflight alone
+does not prove presentation.
+
 ## Coordinates, changes, and ordering
 
 `position` is the label's **baseline anchor**, not its top-left corner. Screen
@@ -122,7 +212,7 @@ that registration. It keeps the parsed shaping face and at most one cached
 plan instead of rebuilding them for every label. The session lives with the
 caller; it is not a global cache or a self-referencing ECS component.
 
-```rust
+```rust,no_run
 use sim_logic::prelude::*;
 
 fn update_labels(font: &TextFont) -> LogicResult {
@@ -163,8 +253,9 @@ but creates an independent style/atlas identity. It consumes a registration
 slot, not additional source-byte budget. `shares_face_with` checks this sharing;
 separately loading identical bytes still creates separate sources.
 
-```rust
+```rust,no_run
 use sim_logic::prelude::*;
+
 fn register_fonts<A: Action>(
     app: &mut Application<A>,
 ) -> LogicResult<(TextFont, TextFont, TextFont)> {
@@ -275,8 +366,11 @@ label limit and each font's run budget bound retained label buffers, including
 their reusable capacity. Retention can exceed the current string lengths;
 the snapshot UTF-8/glyph allowances do not describe the whole desktop cache.
 Each active group additionally retains comparison records and Engine instance
-storage. Its glyph ceiling rounds the creation count up to a power of two;
-growth beyond it replaces that group. Byte limits include all 256 possible
+storage. Its glyph ceiling rounds the creation count up to a power of two.
+The bridge replaces a changed group when it outgrows that ceiling, or when
+the old ceiling exceeds both 64 glyphs and four times the current raster
+glyph count. This keeps a long label moving across groups from leaving a
+large instance buffer in every slot. Byte limits include all 256 possible
 clip spans. Allocation is fallible; old/new resources can overlap during
 replacement and GPU retirement. Dropped groups do not retain string history.
 Empty strings and `ScreenClip::Empty` allocate no atlas or run. Unused atlases may remain for reuse

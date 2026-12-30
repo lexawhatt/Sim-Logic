@@ -2,10 +2,19 @@
 
 [Documentation](../README.md) / Rendering
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults.
+Run `python3 scripts/check-docs.py --examples` to check the one-cuboid
+snapshot below. Try reducing the visible cuboid limit to zero. Extraction
+should fail before opening a window.
+
 `CuboidVisual3d` draws a solid box through Sim;Engine's retained mesh and
 hardware depth-buffer path. A `View3d` World resource supplies its camera and
 background. This is real geometric 3D, not projected screen rectangles.
-Logic 0.3 uses registry Engine `0.6.0`.
+Use the [development dependency](../Getting-Started.md#use-the-development-branch)
+for the imports below. Its prelude includes `Mesh3d`, `TextureAddressMode3d`
+and `TextureUvTransform3d`. The older registry Logic 0.3 needs a direct
+`sim-engine = { version = "=0.6.0", default-features = false }` dependency
+and `use sim_engine::Mesh3d;` for mesh construction.
 Cuboids keep their simple opaque/outline API.
 Host-built meshes support vertex colors, UVs, normals, Opaque/Mask/Blend
 materials, textures and explicit lighting/fog. Mesh import, normal generation,
@@ -81,7 +90,6 @@ renderer handle belongs in an ECS component. `MeshVisual3d` is already approved.
 
 ```rust
 use sim_logic::prelude::*;
-use sim_engine::Mesh3d;
 
 fn triangle() -> LogicResult<MeshVisual3d> {
     let topology = Mesh3d::new(
@@ -91,6 +99,7 @@ fn triangle() -> LogicResult<MeshVisual3d> {
     let asset = MeshAsset3d::new(topology)?;
     Ok(MeshVisual3d::new(asset, Transform3d::IDENTITY, Color::WHITE)?)
 }
+# fn main() -> LogicResult { triangle()?; Ok(()) }
 ```
 
 Enable meshes explicitly, for example:
@@ -166,8 +175,7 @@ inclusive limit checks retained Vec capacity, not only its length. Clones
 share an immutable CPU snapshot. Device limits remain Engine's responsibility.
 
 ```rust
-use sim_engine::{TextureAddressMode3d, TextureUvTransform3d};
-use sim_logic::{prelude::*, screen::ImageFilter, three_d::{TextureAsset3d, TextureVisual3d}};
+use sim_logic::prelude::*;
 
 fn block_texture() -> LogicResult<TextureVisual3d> {
     let pixels = vec![255; 4 * 4 * 4];
@@ -180,6 +188,7 @@ fn block_texture() -> LogicResult<TextureVisual3d> {
             Vec2::new(4.0, 2.0), Vec2::ZERO,
         )?))
 }
+# fn main() -> LogicResult { block_texture()?; Ok(()) }
 ```
 
 Attach with `visual.set_texture(Some(texture))?`. Meshes must already carry
@@ -216,6 +225,10 @@ finite old/new overlap ceilings apply independently. Removing or rebinding a
 material retains geometry and attributes, without a geometry upload. A new
 texture can still need its own allocation/upload. Plain and textured instances
 of the same asset can share geometry independently of their materials.
+When many objects switch to clones of one new mesh, the first upload supplies
+the remaining objects in that retained scene. Rebinding preserves individual
+materials and IDs. Independent meshes with equal vertices still use separate
+storage. Base and Detail use separate retained scenes.
 Changing `View3d`'s background updates only the clear color, preserving object
 IDs, mesh capacity and texture revisions.
 
@@ -229,7 +242,8 @@ is not frame order. No waiting or unbounded history is added to the game loop.
 
 `report.three_d_updates()` totals successful scene-owned mesh revisions and
 texture patches, with their upload bytes and new GPU allocations. It excludes
-initial creation, material-only replacements and composition uploads. The
+initial creation, aliases of resident revisions, material-only replacements
+and composition uploads. The
 last preparation is available separately through `last_three_d_updates()`.
 These counters are not whole-frame allocation or universal FPS measurements.
 
@@ -485,7 +499,7 @@ to the instance, so shared mesh assets can appear in either layer. Hidden and
 disabled objects follow ordinary extraction rules. Setting the view back to
 `None` restores ordinary rendering, which ignores layer assignments.
 
-```rust
+```rust,no_run
 use sim_logic::prelude::*;
 use std::num::NonZeroU32;
 
@@ -554,6 +568,16 @@ through `AppRes<LayeredPresentationFeedback>`. Rejection is latched until a comp
 layered frame is actually presented. The rejected 3D contribution is omitted;
 previous World/DPI/device pixels are never substituted. Repeated unchanged target
 budget rejections reuse the recorded decision without another allocation attempt.
+
+Before charging composition, Logic checks the current surface dimensions,
+layer settings and source triangles, target pixels, attachment bytes and
+old-plus-new replacement peak. A refusal with `ContinueUi` removes the layer
+from this frame's plan. For example, a 256 by 192 output exceeds a 4096-pixel
+target limit. Its omitted color texture costs zero frame bytes. The remaining
+World and HUD can still fail their own frame limits. With `PresentationFeedback`
+that failure is reported separately and skips the presentation. Without that
+receiver the application stops. Engine checks generated triangles later, when
+both retained scenes are available.
 
 This recovery policy applies after successful complete extraction, to typed
 resolution/material/effects, Logic 3D allowance and explicit Engine surface-triangle

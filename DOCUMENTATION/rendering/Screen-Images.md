@@ -2,6 +2,10 @@
 
 [Documentation](../README.md) / Rendering
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults.
+Keep defaults for the interactive board. Toggle the crop in both Worlds.
+Registering image data alone leaves the screen image limit at zero.
+
 Register an image once, then place it in one or more Worlds with
 `ScreenImageVisual`. The Application owns its pixels across World replacement.
 Each visual holds a small image handle, destination geometry, optional source
@@ -38,7 +42,8 @@ The [interface lab](../../examples/interface_lab/main.rs) exercises this path.
 
 Screen-image extraction is disabled by default. Enable its source count and
 set the presentation budget explicitly; registering pixels alone does not
-change those limits.
+change those limits. To add labels to the same HUD, see
+[composing render limits](Text.md#combine-image-and-label-budgets).
 
 This program registers a two-by-two image, selects its right column, and
 checks the extracted result without creating a renderer:
@@ -219,7 +224,12 @@ Enable the optional `easter-eggs` Cargo feature to use the library's
 `draw_crab` helper. It prepares a normal `ScreenImageVisual` with transparent
 Ferris artwork; it does not spawn an entity or draw immediately.
 
-```rust
+The [bounded native test](../internals/Releasing.md#native-acceptance-is-separate)
+checks three presented frames and one upload. The interactive program below
+keeps running until the window closes.
+
+<!-- features: desktop,easter-eggs -->
+```rust,no_run
 use sim_logic::prelude::*;
 
 fn main() -> LogicResult {

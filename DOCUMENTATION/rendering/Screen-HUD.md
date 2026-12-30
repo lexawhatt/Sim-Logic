@@ -2,6 +2,11 @@
 
 [Documentation](../README.md) / Rendering
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults.
+For the window below keep defaults. Pause and resize the view. The moving
+body stops while the HUD still follows the window. A zero-width bar is
+invalid, so hide it when empty.
+
 A heads-up display, or HUD, is information drawn over the scene without moving
 with its camera. Screen visuals include rectangles, circles, lines and open
 styled paths, with shared ordering and clipping. Pointer-button and keyboard
@@ -124,7 +129,10 @@ components it owns. Commands follow the ordinary stage barrier rules.
 All screen rectangles draw above all World visuals, even if a World primitive
 has a higher layer. Within the screen scene, layer, draw-order depth, and
 stable source identity determine order. Without screen images, an empty screen
-scene adds no extra render pass; a nonempty one follows the World pass.
+scene adds no extra render pass. A visible one follows the World pass.
+A geometry run containing only `ScreenClip::Empty` sources submits no commands
+and therefore needs no pass in Prepared, Streaming or Compact mode. The source
+entities still count against their CPU extraction limits.
 [Images](Screen-Images.md) share this ordering and can split rectangles into
 several contiguous runs, with an image source between runs.
 
@@ -132,7 +140,9 @@ The default limit is 256 screen rectangles. `RenderLimits` exposes
 `with_max_screen_rectangles` and `with_screen_scene_budget` for changing the
 source count and screen-scene work limits before startup. Desktop
 `FrameLimits` also bound the combined presentation. Increasing only one limit
-does not bypass the others.
+does not bypass the others. See
+[one image and two labels](Text.md#combine-image-and-label-budgets) for an
+example that configures independent limits without overwriting earlier ones.
 
 `SceneBudget`, `SceneBudgetResource`, `SceneError`, `Stroke` and the stroke style
 argument types are exported by `sim_logic` and its prelude. No direct Engine
@@ -214,8 +224,9 @@ if it belonged to a replacement World.
 
 World and screen extraction publish together. If either fails, no half-new
 snapshot is published. Headless code can inspect
-`ExtractedFrame::resolved_screen_rectangles()` and should check its World
-generation as it would for any other snapshot.
+`ExtractedFrame::resolved_screen_rectangles()` using
+[the snapshot published by this call](../guides/Runtime.md#drawing-and-diagnosing-failures).
+A retained snapshot can have the same World generation as the failed frame.
 
 ## Buttons and local input ownership
 
@@ -231,7 +242,11 @@ pressed target. `T` can be a small application enum or a generation-qualified
 `LogicEntity`. Construct it with `PointerButton::new(MouseButton::Left)` and
 feed the complete `FrameInput::edges()` stream once, in order:
 
-```rust,ignore
+```rust,no_run
+# use sim_logic::prelude::*;
+# fn route(input: FrameInput<u8>, button: &mut PointerButton<u8>,
+#          pick_eligible_button: impl Fn(Option<PointerSample>) -> Option<u8>) {
+let _ = button.begin_frame(&input);
 for edge in input.edges() {
     // Pick the top eligible target at edge.pointer(), not input.pointer().
     let hit = pick_eligible_button(edge.pointer());
@@ -243,6 +258,7 @@ for edge in input.edges() {
         // This central router may forward the edge to application/game controls.
     }
 }
+# }
 ```
 
 A known press inside captures the target. An ordinary release over that same
@@ -266,11 +282,18 @@ frame and fixed copies. Replaying a complete pair can produce another click.
 Those queued intents are your application's ordinary data or commands. Saving
 a `PointerButtonEvent` does not extend its transition token's runtime lifetime.
 
-Keep controllers in World-local Resources that are rebuilt on replacement.
-An application-owned controller needs explicit cancellation when targets change
-worlds, generation-qualified IDs, and continued delivery of release events.
-Saving a controller inside an inactive game region can miss releases. Persist
-game data between regions, not unfinished UI interactions.
+Prefer a World-local controller. A fixed transition attempt skips FrameUpdate
+even when the old World stays active. The next delivered edge carries a new
+delivery identity, so a lost release cannot turn the next gesture into a click.
+Interrupted FrameUpdate and World replacement also break continuity.
+`begin_frame(&input)` clears obsolete capture even on an empty frame and
+returns the old target for cleanup. `process` checks the same boundary on each
+edge. Neither operation replays missed input. An explicit `cancel()` still
+claims an old release, and a fresh press starts a new gesture.
+
+See the [gesture lifetime tests](../../tests/pointer_button/lifetime.rs) for
+failed and conflicting transitions, focus loss, replacement and a genuine
+click after recovery.
 
 Run the [ui_buttons example](../../examples/ui_buttons/main.rs):
 
@@ -310,8 +333,9 @@ Clips use the same top-left/downward logical pixels as hit testing. They stay
 fixed when content moves or images rotate. To nest scopes, explicitly intersect
 them and assign the result to their content:
 
-```rust
+```rust,no_run
 use sim_logic::prelude::*;
+
 fn content_clip() -> LogicResult<ScreenClip> {
     let panel = ScreenClip::new(
         LogicalScreenPosition::new(20.0, 20.0), LogicalScreenVector::new(400.0, 300.0),
@@ -353,7 +377,7 @@ Use one `ScreenPolylineVisual` per open curve instead of spawning one line per
 segment. Engine joins the segments and continues dash phase through the path;
 only its two endpoints receive caps. A two-point path is also a styled line:
 
-```rust
+```rust,no_run
 use sim_logic::prelude::*;
 
 fn curve() -> LogicResult<ScreenPolylineVisual> {

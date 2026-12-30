@@ -2,7 +2,12 @@
 
 [Documentation](../README.md) / Rendering
 
-The 0.4 development branch uses the sibling Engine 0.7.0-dev.1 checkout.
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - enable `desktop`.
+Run the example below and pan while paused. The primary view changes
+without advancing the simulation. Check `omitted_views()` if the secondary
+views disappear at higher display resolutions.
+
+The 0.4 development branch uses the sibling Engine 0.7.0 checkout.
 Use that same path for any direct Engine dependency in your application.
 The [example](../../examples/world_views/main.rs) uses only public Logic APIs.
 Run `cargo run --locked --example world_views` in this checkout. Press Enter
@@ -74,13 +79,22 @@ These are per submission. A secondary target always uses the full physical
 surface size, even for a small region. The combined nominal target cap is
 64 MiB by default, further restricted by the frame texture limit. Set
 `pass.set_target_limit(bytes)` to reduce or raise the cap. Size changes retire
-old targets before allocation. A storage or offscreen frame budget refusal
+old targets before allocation. The host reuses CPU boundary storage for two
+requests. Each callback starts with no active views, the snapshot camera,
+fresh geometry and the default target limit. A storage or offscreen frame budget refusal
 omits that view and remaining views. If the final composition exceeds budget,
 the host retries once without secondary views before presenting. An over-budget
 primary frame follows the normal presentation error policy.
 
 Read `DesktopRunReport::world_pass()` for the latest batch count, uploaded
-instance bytes, target sizes and omissions. `additional_views()`, `omitted_views()`
-and `image_uploads()` accumulate across completed compositions. These counters
+instance bytes, target sizes and omissions. Match its `frame_index` and
+`generation` to the callback's `DesktopSnapshot::frame_index` and
+`frame.world_generation()`. When `presented` is true, the first `views`
+requests were drawn in insertion order. A surface skip leaves `presented`
+false. A subsequent logic-only frame can leave the previous composition
+report in place. `additional_views()`, `omitted_views()` and `image_uploads()`
+accumulate across completed compositions. If the callback fails,
+`DesktopRunError::WorldPass { error, logic_frame }` carries the original
+error and the completed logical report for that exact frame. These counters
 do not measure latency or total device memory. The public [headless tests](../../tests/world_views.rs)
 exercise pause, picking, animation and replacement without a GPU.

@@ -153,6 +153,9 @@ impl DesktopText {
         if let Some(entry) = self.batches.get_mut(index)
             && entry.font == *first.font()
             && glyphs <= entry.resource.budget().max_glyphs()
+            // A long label moving between many groups must not leave a large
+            // instance buffer in every slot. Keep headroom for small edits.
+            && entry.resource.budget().max_glyphs() <= glyphs.saturating_mul(4).max(64)
         {
             let additional = records.len().saturating_sub(entry.records.len());
             reserve(&mut entry.records, additional)?;

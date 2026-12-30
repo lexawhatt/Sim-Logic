@@ -221,19 +221,14 @@ impl DesktopText {
                 renderer.clear_frame_cache()
             });
         self.cache.retain_visible_runs(
-            extracted.resolved_screen_texts().iter().map(|text| {
-                (
-                    text.source(),
-                    !text.text().is_empty()
-                        && text.visual().clip() != crate::screen::ScreenClip::Empty,
-                )
-            }),
+            extracted
+                .resolved_screen_texts()
+                .iter()
+                .map(|text| (text.source(), super::draw_plan::visible(text))),
             |run| run.source,
         )?;
         for visual in extracted.resolved_screen_texts() {
-            if !visual.text().is_empty()
-                && visual.visual().clip() != crate::screen::ScreenClip::Empty
-            {
+            if super::draw_plan::visible(visual) {
                 self.prepare_one(renderer, visual, scale)?;
             }
         }

@@ -195,7 +195,34 @@ impl CustomMeshes {
                     .map_err(|error| DesktopThreeDError::Object { source, error })?;
                 self.slots[index].texture = None;
             }
-            if changing_mesh {
+            if changing_mesh
+                && let Some(shared) = self
+                    .slots
+                    .iter()
+                    .find(|slot| slot.asset.shares_storage(incoming.asset()))
+            {
+                // A sibling may already own this revision. Share only its
+                // geometry, preserving this instance's current material until
+                // the independently fallible texture update below succeeds.
+                let geometry = scene
+                    .instance(shared.scene.id)
+                    .map_err(DesktopThreeDError::Scene)?
+                    .mesh();
+                let material = scene
+                    .instance(id)
+                    .map_err(DesktopThreeDError::Scene)?
+                    .mesh()
+                    .material();
+                let mesh = match material {
+                    Some(material) => renderer
+                        .with_mesh3d_material(geometry, material)
+                        .map_err(|error| DesktopThreeDError::Texture { source, error })?,
+                    None => geometry.without_material(),
+                };
+                scene
+                    .set_mesh(id, &mesh)
+                    .map_err(|error| DesktopThreeDError::Object { source, error })?;
+            } else if changing_mesh {
                 let budget = dynamic_budget(limits, scene, id)?;
                 let report = renderer
                     .update_scene3d_mesh(scene, id, incoming.asset().mesh().clone(), budget)
