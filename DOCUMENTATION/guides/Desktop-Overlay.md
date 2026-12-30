@@ -2,14 +2,31 @@
 
 [Documentation](../README.md) / Application guides
 
-The 0.3 host can create one transparent, undecorated window and
-switch the whole window between Display and Menu interaction. Published Logic 0.3 uses registry
-Engine 0.6.0 for alpha composition. Ordinary desktop configurations stay opaque.
-This API requires Logic 0.3 or later.
+Use **Display** when clicks should pass through a transparent panel to the
+application behind it. Use **Menu** when the panel should receive input.
+The whole window changes mode together. This guide targets KDE on Wayland.
 
-KDE/Wayland support requires **external KWin rules**. Logic neither installs
-them nor confirms their presence. The host does not search for another
-application, inspect its process or follow its window geometry.
+Before changing any window rules, try the layout test. From the
+[development checkout](../Getting-Started.md#use-the-development-branch)
+keep the default `desktop` feature and add `text` for the example.
+
+```bash
+cargo test --locked --features text --example desktop_overlay gap_between_controls
+```
+
+The test runs without a window. In [main.rs](../../examples/desktop_overlay/main.rs),
+`Layout::new` defines the two rectangles used for both drawing and hit testing.
+At y = 120, clicks at x = 237 and x = 245 land in the gap between the counter
+and editor. Neither should select a control. In a real Menu window the gap
+still belongs to the overlay.
+
+The [interactive example](#configure-and-run) requires **external KWin rules**.
+Logic neither installs them nor confirms their presence. The host does not
+search for another application, inspect its process or follow its window
+geometry. A misspelled output name stops startup with `MonitorUnavailable`.
+
+Overlay support started in Logic 0.3 with Engine 0.6.0. Logic 0.4 uses
+Engine 0.7.0 for alpha composition. Ordinary desktop windows stay opaque.
 
 ## Configure and run
 
@@ -23,15 +40,19 @@ application, inspect its process or follow its window geometry.
 3. Keep all three rules enabled and above conflicting rules. They match the
    exact app ID `org.simlogic.overlay_probe`. For another application, change
    that ID in all rules and in `DesktopOverlayConfig` together.
-4. Run from this checkout, substituting the actual output name:
+4. Run from this checkout. Replace `eDP-1` with the actual output name.
 
    ```bash
-   cargo run --features text --example desktop_overlay -- eDP-1
+   export LOGIC_OVERLAY_OUTPUT=eDP-1
+   cargo run --locked --features text --example desktop_overlay -- "$LOGIC_OVERLAY_OUTPUT"
    ```
 
-Type `menu`, `display` or `quit` into its stdin. In Menu, click the green counter
-or the brown editor; clicking the editor explicitly enables text entry. Escape
-closes the menu. Stdin can be a pipe owned by another application, so it does
+In the launching terminal, type `menu` and press Enter. Click the green
+counter once and look for `OVERLAY click=1`. Click the brown editor to enable
+[text entry](Text-Entry.md). Escape closes the menu. To check passthrough,
+send `display` in the terminal and click the same counter position over an
+empty area of the desktop. The count should stay unchanged. Send `quit` to
+exit. Stdin can be a pipe owned by another application, so it does
 not require keyboard focus in the overlay. The example's stdin reader lives
 until EOF/process exit; production services should own cancellation and joining.
 
@@ -54,16 +75,15 @@ require external KWin configuration; they do not imply that configuration exists
 ```rust
 use sim_logic::prelude::*;
 
-fn configure() -> LogicResult {
-let mut desktop = DesktopConfig::new("My overlay", 640.0, 240.0)?;
-desktop.set_overlay(Some(DesktopOverlayConfig::kwin_rules(
-    "org.example.my_overlay", "eDP-1",
-)?));
-let sender = desktop.command_sender();
-// Register WindowControls::default() as an application resource before running.
-// Set WorldBackground to Color::rgba(0.0, 0.0, 0.0, 0.0).
-let _ = sender;
-Ok(())
+fn main() -> LogicResult {
+    let mut desktop = DesktopConfig::new("My overlay", 640.0, 240.0)?;
+    desktop.set_overlay(Some(DesktopOverlayConfig::kwin_rules(
+        "org.example.my_overlay", "eDP-1",
+    )?));
+    let _sender = desktop.command_sender();
+    // Register WindowControls::default() before starting the event loop.
+    // Set WorldBackground to Color::rgba(0.0, 0.0, 0.0, 0.0).
+    Ok(())
 }
 ```
 
@@ -117,7 +137,10 @@ Native input-region failure likewise stops with a typed error.
 one matching event-loop wake. It returns `NotRunning`, `Full`, `Busy` or `Closed`
 when it cannot enqueue; callers should retain intent or retry with a bounded
 policy. Success means enqueued, not applied. Pending work can be lost on exit.
-The sender is single-use with its host; cloning the config shares that channel.
+The sender is single-use with its host. Cloning the config shares that
+channel. `NotRunning` means the event loop has yet to attach. Startup failure
+(including missing `WindowControls`), shutdown and mailbox failure return
+`Closed`. Stop retrying that sender. Use a fresh config for a new host.
 
 The native callback consumes the command outside Systems even while rendering
 is waiting or occluded. Input cancellation reaches the next logical update.

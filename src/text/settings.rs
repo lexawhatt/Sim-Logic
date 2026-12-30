@@ -83,6 +83,7 @@ impl TextSettings {
     }
 
     /// Selects a single-run shaping direction; this is not bidi paragraph layout.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_direction(mut self, direction: TextDirection) -> Self {
         self.direction = direction;
         self
@@ -90,6 +91,7 @@ impl TextSettings {
 
     /// Replaces per-font source-capacity and declared-glyph limits.
     /// Application-wide source limits still apply independently.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_font_budget(mut self, budget: FontBudget) -> Self {
         self.font_budget = budget;
         self
@@ -97,6 +99,7 @@ impl TextSettings {
 
     /// Replaces per-label input/output and per-glyph rasterization work limits.
     /// Zero limits are valid. A label exceeding a limit is rejected atomically.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_layout_budget(mut self, budget: TextLayoutBudget) -> Self {
         self.layout_budget = budget;
         self
@@ -107,6 +110,7 @@ impl TextSettings {
     /// This stores an already validated configuration without allocating GPU
     /// resources. Device dimensions and raster fit are checked on desktop use.
     #[cfg(feature = "text")]
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_atlas_budget(mut self, budget: TextAtlasBudget) -> Self {
         self.atlas_limits = TextAtlasLimits::from_engine(budget);
         self.atlas_budget = budget;

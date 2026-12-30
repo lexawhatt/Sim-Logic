@@ -78,13 +78,44 @@ fn probe(renderer: &mut WgpuRenderer) -> LogicResult {
         };
         assert!(report.failure().is_none());
         cache.prepare(renderer, runner.extracted_frame().unwrap(), compact)?;
+        if step == 1 || step == 2 {
+            for mode in [
+                DesktopScreenMode::Streaming,
+                DesktopScreenMode::Prepared,
+                DesktopScreenMode::Compact,
+            ] {
+                let mut images = crate::desktop::images::DesktopImages::new();
+                images.screen_mode = mode;
+                let result = crate::desktop::images::present(
+                    renderer,
+                    runner.extracted_frame().unwrap(),
+                    runner.image_assets(),
+                    &mut images,
+                    sim_engine::FrameBudget::new(1, 100, 4096, 65536, 0, 100),
+                    None,
+                );
+                if step == 1 {
+                    assert_eq!(result.unwrap().status(), sim_engine::RenderStatus::Drawn);
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(
+                            crate::desktop::images::ScreenPresentationError::Composition(
+                                sim_engine::FrameComposerError::BudgetExceeded {
+                                    resource: sim_engine::FrameBudgetResource::Passes,
+                                    actual: 2,
+                                    limit: 1,
+                                }
+                            )
+                        )
+                    ));
+                }
+            }
+        }
         match step {
             0 => assert_eq!(cache.updates.updated_runs, 1),
             1 => {
-                assert!(matches!(
-                    cache.entries[0].parts[0].resource,
-                    super::Resource::Empty
-                ));
+                assert!(cache.entries[0].parts.is_empty());
                 assert_eq!(cache.updates.uploaded_bytes, 0);
             }
             2 => assert_eq!(cache.updates.compact_runs, 1),
@@ -170,7 +201,68 @@ fn probe(renderer: &mut WgpuRenderer) -> LogicResult {
     println!(
         "retained screen: unchanged, update, hide/show, fallback, generation and replacement-device checks passed"
     );
+    for (count, radius) in [(2, 3.0), (256, 0.0)] {
+        hidden_part(renderer, count, radius)?;
+    }
     paths::probe(renderer)?;
+    crate::desktop::world_pass::gpu::paused_pick(renderer)?;
+    Ok(())
+}
+
+fn hidden_part(renderer: &mut WgpuRenderer, count: usize, radius: f32) -> LogicResult {
+    let mut config = AppConfig::default();
+    // Admission still counts all sources. Only the executable compact run
+    // ignores the extra clipped source when choosing its 256-item boundary.
+    config.update_render_limits(|limits| {
+        limits
+            .with_max_screen_rectangles(257)
+            .with_screen_scene_budget(SceneBudget::new(
+                257,
+                65536,
+                257 * 12,
+                512 << 10,
+                1 << 20,
+                1 << 20,
+                257,
+            ))
+    });
+
+    let mut app = Application::<Action>::new(config)?;
+    let camera = ActiveCamera2d::centered(1.0)?;
+    let visible = ScreenRectangleVisual::new(
+        LogicalScreenPosition::new(5.0, 5.0),
+        LogicalScreenVector::new(12.0, 15.0),
+        Color::WHITE,
+    )?;
+    let mut hidden = visible;
+    hidden.set_clip(ScreenClip::Empty);
+    hidden.set_corner_radius(radius)?;
+    let initial = app.register_world("hidden in a run", move |world| {
+        world.spawn(camera)?;
+        world.spawn(visible)?;
+        world.spawn(hidden)?;
+        for _ in 1..count {
+            world.spawn(visible)?;
+        }
+        Ok(())
+    })?;
+    let runner = app.build_headless(initial)?;
+    let frame = runner.extracted_frame().ok_or("snapshot")?;
+    let mut images = crate::desktop::images::DesktopImages::new();
+    images.screen_mode = DesktopScreenMode::Compact;
+    let report = crate::desktop::images::present(
+        renderer,
+        frame,
+        runner.image_assets(),
+        &mut images,
+        sim_engine::FrameBudget::new(2, 512, 65536, 1 << 20, 0, 512),
+        None,
+    )
+    .map_err(|error| format!("hidden compact separator: {error:?}"))?;
+    assert_eq!(report.status(), sim_engine::RenderStatus::Drawn);
+    assert_eq!(images.geometry.entries[0].parts.len(), 1);
+    assert_eq!(images.geometry.entries[0].parts[0].records.len(), count);
+    assert_eq!(images.geometry.updates.compact_runs, 1);
     Ok(())
 }
 

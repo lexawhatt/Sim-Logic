@@ -60,48 +60,48 @@ fn actual_example_initial_content_and_counter_pause_resume_use_public_input() ->
         frame
             .resolved_screen_texts()
             .iter()
-            .any(|label| label.text() == "Hello, world!  Привет, мир!")
+            .any(|label| label.text() == "Hello, world!  24 °C")
     );
     assert!(
         frame
             .resolved_screen_texts()
             .iter()
-            .any(|label| label.text() == "Нормальный текст. Наконец-то.")
+            .any(|label| label.text() == "Text in motion")
     );
     assert_eq!(counter(&runner)?, "0 seconds");
 
     // Small exact ticks exercise the fixed clock without catch-up truncation.
     for _ in 0..10 {
-        advance(&mut runner, STEP, &[])?;
+        let _ = advance(&mut runner, STEP, &[])?;
     }
     assert_eq!(counter(&runner)?, "1 seconds");
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[key(PhysicalKeyCode::Space, ButtonState::Pressed)],
     )?;
     for _ in 0..20 {
-        advance(&mut runner, STEP, &[])?;
+        let _ = advance(&mut runner, STEP, &[])?;
     }
     assert_eq!(counter(&runner)?, "1 seconds");
 
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[key(PhysicalKeyCode::Space, ButtonState::Released)],
     )?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[key(PhysicalKeyCode::Space, ButtonState::Pressed)],
     )?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[key(PhysicalKeyCode::Space, ButtonState::Released)],
     )?;
     for _ in 0..10 {
-        advance(&mut runner, STEP, &[])?;
+        let _ = advance(&mut runner, STEP, &[])?;
     }
     assert_eq!(counter(&runner)?, "2 seconds");
     Ok(())
@@ -121,7 +121,7 @@ fn actual_example_enter_replaces_world_and_keeps_font_registrations() -> LogicRe
     }
     assert_eq!(fonts.len(), 3);
     for _ in 0..10 {
-        advance(&mut runner, STEP, &[])?;
+        let _ = advance(&mut runner, STEP, &[])?;
     }
     assert_eq!(counter(&runner)?, "1 seconds");
     // The routing adapter runs in FixedUpdate, not in a zero-delta frame.
@@ -146,7 +146,7 @@ fn actual_example_enter_replaces_world_and_keeps_font_registrations() -> LogicRe
         frame
             .resolved_screen_texts()
             .iter()
-            .any(|label| label.text() == "Новый World. Тот же шрифт.")
+            .any(|label| label.text() == "New world, same fonts")
     );
     assert!(
         frame
@@ -168,7 +168,7 @@ fn actual_example_enter_replaces_world_and_keeps_font_registrations() -> LogicRe
 fn actual_example_escape_exits_while_paused_without_a_fixed_tick() -> LogicResult {
     let (app, initial) = scene::build_application()?;
     let mut runner = app.build_headless(initial)?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[key(PhysicalKeyCode::Space, ButtonState::Pressed)],

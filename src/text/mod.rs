@@ -18,7 +18,7 @@
 //!     TextSettings::new(24.0)?,
 //! )?;
 //! let mut label = ScreenTextVisual::new(
-//!     font, "Привет, мир!", LogicalScreenPosition::new(400.0, 64.0),
+//!     font, "Hello, world!", LogicalScreenPosition::new(400.0, 64.0),
 //! )?;
 //! label.set_alignment(TextAlignment::Center)?;
 //! label.set_text("Ready")?;

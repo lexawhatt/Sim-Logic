@@ -28,7 +28,7 @@ fn middle(state: ButtonState) -> InputEvent {
 }
 
 fn send(runner: &mut HeadlessRunner<Action>, events: &[InputEvent]) -> LogicResult {
-    advance(runner, Duration::ZERO, events, viewport())?;
+    let _ = advance(runner, Duration::ZERO, events, viewport())?;
     Ok(())
 }
 
@@ -326,7 +326,7 @@ fn wheels_over_hud_letterbox_or_missing_pointer_do_not_zoom() -> LogicResult {
     }
     let portrait = LogicalViewport::new(400.0, 1000.0)?;
     let letterbox = PointerSample::new(LogicalScreenPosition::new(200.0, 2.0), portrait)?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[InputEvent::pointer_moved(letterbox), scrolling],
@@ -353,7 +353,7 @@ fn pointer_leave_focus_loss_and_refreshed_resize_cancel_middle_drag() -> LogicRe
             1 => send(&mut runner, &[InputEvent::FocusLost])?,
             _ => {
                 let changed = LogicalViewport::new(720.0, 1000.0)?;
-                advance(
+                let _ = advance(
                     &mut runner,
                     Duration::ZERO,
                     &[pointer(x + 90.0, y + 40.0, changed)],
@@ -427,7 +427,7 @@ fn navigation_preserves_canonical_state_and_future_simulation_sequence() -> Logi
             pointer(x + 45.0, y - 30.0, viewport()),
             middle(ButtonState::Released),
         ];
-        advance(&mut runner, TICK * 8, &events, viewport())?;
+        let _ = advance(&mut runner, TICK * 8, &events, viewport())?;
         for _ in 0..8 {
             expected.tick();
         }
@@ -437,7 +437,7 @@ fn navigation_preserves_canonical_state_and_future_simulation_sequence() -> Logi
     press(&mut runner, PhysicalKeyCode::Space)?;
     expected.expand(25)?;
     for _ in 0..3 {
-        advance(&mut runner, TICK * 8, &[], viewport())?;
+        let _ = advance(&mut runner, TICK * 8, &[], viewport())?;
         for _ in 0..8 {
             expected.tick();
         }
@@ -491,7 +491,7 @@ fn overflowing_letterbox_unprojection_cancels_across_held_drag_frames() -> Logic
     let mut runner = build()?;
     let portrait = LogicalViewport::new(720.0, 1000.0)?;
     let (x, y) = center();
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -508,7 +508,7 @@ fn overflowing_letterbox_unprojection_cancels_across_held_drag_frames() -> Logic
     for coordinate in [f32::MAX, f32::MAX / 1.5] {
         let sample =
             PointerSample::new(LogicalScreenPosition::new(coordinate, coordinate), portrait)?;
-        advance(
+        let _ = advance(
             &mut runner,
             Duration::ZERO,
             &[InputEvent::pointer_moved(sample)],
@@ -522,7 +522,7 @@ fn overflowing_letterbox_unprojection_cancels_across_held_drag_frames() -> Logic
             assert!(rectangle.position().is_finite() && rectangle.size().is_finite());
         }
     }
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[pointer(x + 50.0, y + 30.0, portrait)],
@@ -533,7 +533,7 @@ fn overflowing_letterbox_unprojection_cancels_across_held_drag_frames() -> Logic
         before,
         "invalid sample cancelled the gesture"
     );
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[middle(ButtonState::Released)],

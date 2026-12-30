@@ -158,7 +158,7 @@ pub(super) fn run_allocation_case() -> Result<(), Box<dyn Error>> {
         {
             return Err("button frame violated routing contract".into());
         }
-        black_box(report);
+        let _ = black_box(report);
         Ok(())
     };
     for _ in 0..WARM_UP_FRAMES {

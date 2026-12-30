@@ -1,6 +1,6 @@
 [package]
 name = "sim-logic"
-version = "0.4.0-dev.1"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A code-first application and logic layer for Sim;Engine"
@@ -32,7 +32,7 @@ text = ["headless-text", "sim-engine/text"]
 
 [dependencies]
 bevy_ecs = { version = "=0.19.1", default-features = false, features = ["std", "debug"] }
-sim-engine = { path = "../Sim-Engine", version = "=0.7.0-dev.1", default-features = false }
+sim-engine = { version = "=0.7.0", default-features = false }
 winit = { version = "=0.30.12", optional = true }
 pollster = { version = "=1.0.1", optional = true }
 rodio = { version = "=0.22.2", default-features = false, features = ["playback"], optional = true }
@@ -46,6 +46,11 @@ rtrb = "=0.3.5"
 [profile.dev]
 debug = "line-tables-only"
 incremental = false
+
+[[example]]
+name = "first_light"
+path = "examples/first_light.rs"
+required-features = ["desktop"]
 
 [[example]]
 name = "world_views"
@@ -191,3 +196,28 @@ required-features = ["desktop", "text"]
 name = "layered_view"
 path = "examples/layered_view/main.rs"
 required-features = ["desktop", "text"]
+
+[[example]]
+name = "rift_surge"
+path = "examples/rift_surge/main.rs"
+required-features = ["desktop", "text"]
+
+[[example]]
+name = "breakshift"
+path = "examples/breakshift/main.rs"
+required-features = ["desktop", "text"]
+
+[[example]]
+name = "orbit_atlas"
+path = "examples/orbit_atlas/main.rs"
+required-features = ["desktop", "text"]
+
+[[example]]
+name = "borderlines"
+path = "examples/borderlines/main.rs"
+required-features = ["desktop", "text"]
+
+[[bench]]
+name = "transition_requests"
+harness = false
+test = false

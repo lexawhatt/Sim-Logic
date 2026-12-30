@@ -2,24 +2,36 @@
 
 [Documentation](../README.md) / Rendering
 
-Register an image once, then place it in one or more Worlds with
-`ScreenImageVisual`. The Application owns its pixels across World replacement.
-Each visual holds a small image handle, destination geometry, optional source
-region, tint, and sampling choice. This works headlessly without a window or
-GPU; the desktop host prepares the GPU image when it is first needed.
+Draw the same picture five ways without loading five copies. From the
+[development checkout](../Getting-Started.md#use-the-development-branch),
+run the image board with the default `desktop` feature.
 
-This API accepts already decoded pixels. File loading, PNG/JPEG decoding,
-runtime asset replacement, text layout, font loading, and audio are not part
-of this slice.
+```bash
+cargo run --locked --example image_board
+```
 
-The optional [Ferris helper](#ferris-easter-egg) decodes only its built-in PNG;
-it does not add a general-purpose file loader to this API.
+Move the bottom picture with WASD or arrows. Press Space to stretch its
+upper half over the same destination. Enter opens a second World that uses
+the same pixels. Escape exits. Compare the first two pictures at the top.
+The first has crisp edges and the second uses linear filtering.
 
-Try the desktop board with `cargo run --release --example image_board`.
-WASD or arrows move the partially offscreen image, Space toggles its source
-region, Enter opens an alternate World, and Escape exits. Both Worlds use the
-same registered pixels. The [example source](../../examples/image_board/game.rs)
-is also exercised by [headless acceptance tests](../../tests/screen_images/example.rs).
+In [game.rs](../../examples/image_board/game.rs), `quadrant_pixels` builds
+one 8 by 8 RGBA image. In `update_board`, change the crop from
+`ImageRegion::new(0, 0, 8, 4)` to `ImageRegion::new(0, 4, 8, 4)`.
+Space should now show the blue and yellow lower half. Only the movable copy
+changes. The four arguments are left, top, width and height in source pixels.
+
+An **asset** owns the decoded pixels for the lifetime of the Application.
+A **visual** names that asset and describes one placement in a World. To
+display five copies, register one image and allow five screen images through
+`with_max_screen_images(5)`. Registering the pixels alone leaves the placement
+limit at zero. [The headless tests](../../tests/screen_images/example.rs)
+exercise the same example logic.
+
+Use [a World sprite](World-Views.md#world-space-atlas-placements) instead
+when the picture should follow a World position as the camera pans.
+For files, decode the pixels in your application before registration. The
+optional [Ferris helper](#ferris-easter-egg) decodes only its built-in PNG.
 
 ## Rotation and clipping
 
@@ -38,10 +50,12 @@ The [interface lab](../../examples/interface_lab/main.rs) exercises this path.
 
 Screen-image extraction is disabled by default. Enable its source count and
 set the presentation budget explicitly; registering pixels alone does not
-change those limits.
+change those limits. To add labels to the same HUD, see
+[composing render limits](Text.md#combine-image-and-label-budgets).
 
-This program registers a two-by-two image, selects its right column, and
-checks the extracted result without creating a renderer:
+With defaults disabled, this program registers a two-by-two image, selects
+its right column, and checks the extracted result without a window. On
+desktop the host prepares the GPU image when it is first needed.
 
 ```rust
 use std::time::Duration;
@@ -219,7 +233,12 @@ Enable the optional `easter-eggs` Cargo feature to use the library's
 `draw_crab` helper. It prepares a normal `ScreenImageVisual` with transparent
 Ferris artwork; it does not spawn an entity or draw immediately.
 
-```rust
+The [bounded native test](../internals/Releasing.md#native-acceptance-is-separate)
+checks three presented frames and one upload. The interactive program below
+keeps running until the window closes.
+
+<!-- features: desktop,easter-eggs -->
+```rust,no_run
 use sim_logic::prelude::*;
 
 fn main() -> LogicResult {

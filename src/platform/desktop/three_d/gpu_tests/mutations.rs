@@ -102,7 +102,9 @@ pub(super) fn run(renderer: &mut WgpuRenderer) -> LogicResult {
     // Rebinding attributes/materials also preserves the original object handle.
     advance(&mut game, PhysicalKeyCode::Digit9)?;
     prepare(&game, &mut cache, renderer)?;
-    assert_eq!(cache.updates().mesh_updates, 1);
+    // This topology is already retained by the second instance.
+    assert_eq!(cache.updates().mesh_updates, 0);
+    assert_eq!(scene(&cache)?.statistics().mesh_count(), 1);
     assert_eq!(object_id(&cache, game.sources[0])?, ids[0]);
     assert!(scene(&cache)?.instance(ids[0])?.mesh().material().is_some());
     assert!(scene(&cache)?.instance(ids[1])?.mesh().material().is_none());
@@ -143,5 +145,84 @@ pub(super) fn run(renderer: &mut WgpuRenderer) -> LogicResult {
     println!(
         "3D cache mutations: background IDs, plain alias, detach/rebind, rejected attribute edit retry and mutated-scene device recovery preserved"
     );
+    Ok(())
+}
+
+pub(super) fn shared_revision(renderer: &mut WgpuRenderer) -> LogicResult {
+    let mut config = AppConfig::default();
+    let limits = ThreeDRenderLimits::new(0, 100, 4096)
+        .with_mesh_limits(100, 1 << 20)
+        .with_texture_limits(1 << 16, 1 << 16);
+    config.set_three_d_render_limits(limits);
+    let mut app = Application::<u8>::new(config)?;
+    let old = asset(0.0)?;
+    let new = asset(0.1)?;
+    let [texture, ..] = textures()?;
+    let mut instances = Vec::new();
+    for i in 0..100 {
+        let mut mesh = MeshVisual3d::new(old.clone(), Transform3d::IDENTITY, Color::WHITE)?;
+        if i % 3 != 0 {
+            mesh.set_texture(Some(texture.clone().with_tint(Color::rgb(
+                i as f32 / 100.0,
+                0.5,
+                0.75,
+            ))?))?;
+        }
+        instances.push(mesh);
+    }
+    let camera = ActiveCamera2d::centered(1.0)?;
+    let mut view = View3d::new(Vec3::new(0.0, 0.0, 3.0)?, Vec3::ZERO)?;
+    view.set_surface_policy(ThreeDSurfacePolicy::Native);
+    let world = app.register_world("shared revision", move |world| {
+        world.spawn(camera)?;
+        world.insert_resource(view)?;
+        for mesh in &instances {
+            world.spawn(mesh.clone())?;
+        }
+        Ok(())
+    })?;
+    app.add_fallible_frame_system(move |mut meshes: Query<&mut MeshVisual3d>| -> LogicResult {
+        for mut mesh in &mut meshes {
+            mesh.set_asset(new.clone())?;
+        }
+        Ok(())
+    });
+    let mut runner = app.build_headless(world)?;
+    let mut cache = DesktopThreeD::new();
+    for replaced in [false, true] {
+        if replaced {
+            let FrameOutcome::Advanced(report) = runner.advance_frame(FrameRequest::new(
+                Duration::ZERO,
+                &[],
+                LogicalViewport::new(64.0, 64.0)?,
+            )) else {
+                return Err("frame rejected".into());
+            };
+            assert!(report.failure().is_none());
+        }
+        let frame = runner
+            .extracted_frame()
+            .and_then(|frame| frame.three_d())
+            .ok_or("3D snapshot")?;
+        cache.prepare(renderer, frame, limits)?;
+        let scene = scene(&cache)?;
+        assert_eq!(scene.instances().len(), 100);
+        assert_eq!(scene.statistics().mesh_count(), 1);
+        assert_eq!(scene.statistics().texture_count(), 1);
+        for (id, source, _) in cache.ordinary.custom.object_sources() {
+            let expected = runner.component::<MeshVisual3d>(source)?;
+            let actual = scene.instance(id)?.mesh();
+            assert_eq!(actual.source(), expected.asset().mesh());
+            assert_eq!(
+                actual.material().map(|m| m.tint()),
+                expected.texture().map(|t| t.tint())
+            );
+        }
+    }
+    let updates = cache.updates();
+    assert_eq!(updates.mesh_updates, 1);
+    assert!(updates.mesh_upload_bytes > 0);
+    assert!(updates.mesh_gpu_allocations > 0);
+    println!("shared mesh revision: 100 instances, {updates:?}");
     Ok(())
 }

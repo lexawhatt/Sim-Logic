@@ -5,14 +5,16 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 cargo fmt --all -- --check
 python3 scripts/check-docs.py --examples
-cargo test --locked --no-default-features
+bash scripts/check-core.sh
 cargo clippy --locked --no-default-features --all-targets -- -D warnings
-cargo check --locked --no-default-features --features fonts
-cargo check --locked --no-default-features --features headless-text
-cargo check --locked --no-default-features --features desktop,headless-text
+cargo test --locked --no-default-features --features fonts
+cargo test --locked --no-default-features --features headless-text
+cargo test --locked --no-default-features --features desktop,headless-text
+cargo test --locked
 cargo test --locked --all-features
+cargo test --locked --all-features --example text_entry --example desktop_overlay
+bash scripts/check-performance.sh
 cargo clippy --locked --all-features --all-targets -- -D warnings
-cargo test --manifest-path tests/consumers/budget_api/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}"
 RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings" cargo doc --locked --all-features --no-deps
 cargo package --locked --all-features --allow-dirty
 python3 scripts/check-package.py

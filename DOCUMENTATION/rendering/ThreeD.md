@@ -2,24 +2,40 @@
 
 [Documentation](../README.md) / Rendering
 
-`CuboidVisual3d` draws a solid box through Sim;Engine's retained mesh and
-hardware depth-buffer path. A `View3d` World resource supplies its camera and
-background. This is real geometric 3D, not projected screen rectangles.
-Logic 0.3 uses registry Engine `0.6.0`.
-Cuboids keep their simple opaque/outline API.
-Host-built meshes support vertex colors, UVs, normals, Opaque/Mask/Blend
-materials, textures and explicit lighting/fog. Mesh import, normal generation,
-shadows, point lights and 3D picking remain outside this bridge.
+Put a tall orange box across a low green one and see which surfaces are
+visible where they intersect. Run the example from the
+[development checkout](../Getting-Started.md#use-the-development-branch)
+with the default `desktop` feature. This example adds `text` for its status
+panel.
 
-The components, camera values, and extracted records work without a window or
-GPU. Desktop rendering requires the `desktop` feature. See the
-[piano example](../../examples/piano_roll) for an application that switches
-between a score view and a geometric instrument using shared application state.
+```bash
+cargo run --locked --features text --example layered_view
+```
+
+Press F5 to toggle visible edges and Space to swap the rendering layers.
+Depth still decides which box covers the other. F12 exits. In
+[main.rs](../../examples/layered_view/main.rs), find `base`, `detail` and
+`view`. Change the height of `detail` from `1.3` to `2.0` and compare the
+intersection. The second vector in `CuboidVisual3d::new` gives its full size.
+
+For your own scene, start with [one cuboid](#one-cuboid). The cuboid is a
+component on an entity. The World owns one `View3d` resource that specifies
+the 3D camera and background. You still need one active 2D camera for the
+World. To understand the example's two layers later, see
+[two-resolution rendering](#two-resolution-rendering-in-the-standard-desktop-host).
+
+For a complete application that switches between 2D and 3D, see the
+[Piano Roll example](../examples/Piano-Roll.md). Both views share the same
+application state.
 
 ## One cuboid
 
-3D limits default to zero. Enable both the independent 3D limits and enough
-final-frame capacity to compose its target:
+Use the headless dependency with defaults disabled. The program checks that
+Logic extracted exactly one box, so it runs without a graphics device. Try
+reducing the first argument of `ThreeDRenderLimits::new` to zero. That
+disables visible cuboids, and building the initial World should fail. The
+separate `FrameLimits` allow the desktop host to compose the resulting image
+into the final frame.
 
 ```rust
 use sim_logic::prelude::*;
@@ -75,13 +91,23 @@ standard approved components; no extra component approval is needed.
 
 ## Host-built meshes and editable chunks
 
+The [Logic 0.4 prelude](../Getting-Started.md#find-the-imports-for-a-task)
+includes `Mesh3d`, `TextureAddressMode3d` and `TextureUvTransform3d`.
+If you maintain an application on Logic 0.3, it needs a direct
+`sim-engine = { version = "=0.6.0", default-features = false }` dependency
+and `use sim_engine::Mesh3d;` for mesh construction.
+
+Cuboids support opaque faces and outlines. Host-built meshes add vertex
+colors, UVs, normals, Opaque/Mask/Blend materials, textures and explicit
+lighting/fog. Mesh import, normal generation, shadows, point lights and 3D
+picking remain outside this bridge.
+
 `MeshAsset3d` wraps Engine's immutable, shared CPU `Mesh3d`. `MeshVisual3d`
 adds one transform, surface policy, optional texture, and visibility. Both work headlessly; no
 renderer handle belongs in an ECS component. `MeshVisual3d` is already approved.
 
 ```rust
 use sim_logic::prelude::*;
-use sim_engine::Mesh3d;
 
 fn triangle() -> LogicResult<MeshVisual3d> {
     let topology = Mesh3d::new(
@@ -91,6 +117,7 @@ fn triangle() -> LogicResult<MeshVisual3d> {
     let asset = MeshAsset3d::new(topology)?;
     Ok(MeshVisual3d::new(asset, Transform3d::IDENTITY, Color::WHITE)?)
 }
+# fn main() -> LogicResult { triangle()?; Ok(()) }
 ```
 
 Enable meshes explicitly, for example:
@@ -166,8 +193,7 @@ inclusive limit checks retained Vec capacity, not only its length. Clones
 share an immutable CPU snapshot. Device limits remain Engine's responsibility.
 
 ```rust
-use sim_engine::{TextureAddressMode3d, TextureUvTransform3d};
-use sim_logic::{prelude::*, screen::ImageFilter, three_d::{TextureAsset3d, TextureVisual3d}};
+use sim_logic::prelude::*;
 
 fn block_texture() -> LogicResult<TextureVisual3d> {
     let pixels = vec![255; 4 * 4 * 4];
@@ -180,6 +206,7 @@ fn block_texture() -> LogicResult<TextureVisual3d> {
             Vec2::new(4.0, 2.0), Vec2::ZERO,
         )?))
 }
+# fn main() -> LogicResult { block_texture()?; Ok(()) }
 ```
 
 Attach with `visual.set_texture(Some(texture))?`. Meshes must already carry
@@ -216,6 +243,10 @@ finite old/new overlap ceilings apply independently. Removing or rebinding a
 material retains geometry and attributes, without a geometry upload. A new
 texture can still need its own allocation/upload. Plain and textured instances
 of the same asset can share geometry independently of their materials.
+When many objects switch to clones of one new mesh, the first upload supplies
+the remaining objects in that retained scene. Rebinding preserves individual
+materials and IDs. Independent meshes with equal vertices still use separate
+storage. Base and Detail use separate retained scenes.
 Changing `View3d`'s background updates only the clear color, preserving object
 IDs, mesh capacity and texture revisions.
 
@@ -229,7 +260,8 @@ is not frame order. No waiting or unbounded history is added to the game loop.
 
 `report.three_d_updates()` totals successful scene-owned mesh revisions and
 texture patches, with their upload bytes and new GPU allocations. It excludes
-initial creation, material-only replacements and composition uploads. The
+initial creation, aliases of resident revisions, material-only replacements
+and composition uploads. The
 last preparation is available separately through `last_three_d_updates()`.
 These counters are not whole-frame allocation or universal FPS measurements.
 
@@ -473,11 +505,10 @@ must be measured independently on the exact pinned candidate.
 `View3d::set_layered(Some(settings))` enables the Engine layered path through
 `Application::run_desktop`. The application keeps ordinary Logic input, World
 lifecycle, images, text and screen UI. No application-owned window or GPU host
-is needed. See the runnable [layered_view example](../../examples/layered_view/main.rs):
-
-```sh
-cargo run --features text --example layered_view
-```
+is needed. In the [layered example](../../examples/layered_view/main.rs)
+above, F3 requests an incompatible resolution. At the initial 960 by 600
+size the 3D boxes should disappear while the status panel keeps working.
+Use F4 to restore the layered drawing or F6 to compare ordinary rendering.
 
 Assign `RenderLayer3d::Base` or `Detail` to each `CuboidVisual3d` or
 `MeshVisual3d` with `set_render_layer`. The default is Base. Assignment belongs
@@ -485,7 +516,7 @@ to the instance, so shared mesh assets can appear in either layer. Hidden and
 disabled objects follow ordinary extraction rules. Setting the view back to
 `None` restores ordinary rendering, which ignores layer assignments.
 
-```rust
+```rust,no_run
 use sim_logic::prelude::*;
 use std::num::NonZeroU32;
 
@@ -554,6 +585,16 @@ through `AppRes<LayeredPresentationFeedback>`. Rejection is latched until a comp
 layered frame is actually presented. The rejected 3D contribution is omitted;
 previous World/DPI/device pixels are never substituted. Repeated unchanged target
 budget rejections reuse the recorded decision without another allocation attempt.
+
+Before charging composition, Logic checks the current surface dimensions,
+layer settings and source triangles, target pixels, attachment bytes and
+old-plus-new replacement peak. A refusal with `ContinueUi` removes the layer
+from this frame's plan. For example, a 256 by 192 output exceeds a 4096-pixel
+target limit. Its omitted color texture costs zero frame bytes. The remaining
+World and HUD can still fail their own frame limits. With `PresentationFeedback`
+that failure is reported separately and skips the presentation. Without that
+receiver the application stops. Engine checks generated triangles later, when
+both retained scenes are available.
 
 This recovery policy applies after successful complete extraction, to typed
 resolution/material/effects, Logic 3D allowance and explicit Engine surface-triangle

@@ -144,9 +144,9 @@ pub mod prelude {
     pub use sim_engine::{
         AmbientLight3d, Camera2d, Camera2dError, Camera3d, Color, DirectionalLight3d, Fog3d,
         Lighting3d, LogicalPixels, LogicalScreenPosition, LogicalScreenVector, LogicalViewport,
-        Mesh3dAttributes, Rotation3d, SurfaceLighting3d, SurfaceSidedness3d, SurfaceStyle3d,
-        TextureAddressMode3d, TextureUvTransform3d, Transform3d, Vec2, Vec3, WireframeStyle3d,
-        WorldLength,
+        Mesh3d, Mesh3dAttributes, Rotation3d, SurfaceLighting3d, SurfaceSidedness3d,
+        SurfaceStyle3d, TextureAddressMode3d, TextureUvTransform3d, Transform3d, Vec2, Vec3,
+        WireframeStyle3d, WorldLength,
     };
 
     pub use crate::ComponentTuple;
@@ -172,8 +172,8 @@ pub mod prelude {
     pub use crate::events::{EventReader, EventSendError, EventWriter, WorldEvent};
     pub use crate::headless::{
         BeginFrameRejection, CandidateFailure, FrameFailure, FrameOutcome, FrameRequest,
-        FrameTransition, HeadlessRunner, LifecycleEvent, LifecycleRecord, LogicFrameReport,
-        RunnerBuildError, TransitionRequestFailure,
+        FrameTransition, FrameUpdateStatus, HeadlessRunner, LifecycleEvent, LifecycleRecord,
+        LogicFrameReport, RunnerBuildError, TransitionRequestFailure,
     };
     pub use crate::identity::{
         LogicEntity, LogicEntityRef, TransitionIntentToken, WorldFactoryId, WorldGeneration,
@@ -203,7 +203,10 @@ pub mod prelude {
         ScreenRectangleVisual, ScreenVisualError,
     };
     pub use crate::sprite::{ResolvedWorldSprite, SpriteError, WorldSpriteVisual};
-    pub use crate::system::{Stage, SystemRunFailure, SystemSetupError};
+    pub use crate::system::{
+        ParameterKind, Stage, SystemFailureKind, SystemLocation, SystemParameter,
+        SystemRegistration, SystemRunFailure, SystemSetupError,
+    };
     #[cfg(feature = "headless-text")]
     pub use crate::text::{
         ScreenTextVisual, TextAlignment, TextAtlasLimits, TextError, TextFont, TextLimits,
@@ -219,7 +222,10 @@ pub mod prelude {
         View3dError,
     };
     pub use crate::time::{DroppedFixedTime, FixedFramePlan, FixedTime, FrameTime, TimeConfig};
-    pub use crate::transition::WorldReplacementOnPress;
+    pub use crate::transition::{
+        LastTransition, TransitionRecord, TransitionRejection, TransitionStatus,
+        WorldReplacementOnPress,
+    };
     pub use crate::ui::{
         FocusCommand, FocusError, FocusOutcome, KeyboardFocus, PointerButton,
         PointerButtonCancellation, PointerButtonEvent, PointerButtonOutcome,

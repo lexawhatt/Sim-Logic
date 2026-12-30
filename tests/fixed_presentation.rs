@@ -93,9 +93,9 @@ fn equal_tick_commands_survive_different_frame_intervals_and_long_frame_is_bound
     let mut slow = runner()?;
     let mut fast = runner()?;
     for _ in 0..60 {
-        advance(&mut slow, STEP * 2, &[], None)?;
+        let _ = advance(&mut slow, STEP * 2, &[], None)?;
         for delta in [STEP / 2, STEP - STEP / 2, STEP / 2, STEP - STEP / 2] {
-            advance(&mut fast, delta, &[], None)?;
+            let _ = advance(&mut fast, delta, &[], None)?;
         }
         assert_eq!(
             slow.app_resource::<History>().unwrap().values,
@@ -136,13 +136,13 @@ fn delayed_edges_retain_cross_action_order_original_camera_and_cancellation() ->
     let id = r.world_generation();
     let a = Camera2d::new(Vec2::new(10., 0.), 10.)?;
     let b = Camera2d::new(Vec2::new(500., 0.), 10.)?;
-    advance(
+    let _ = advance(
         &mut r,
         Duration::ZERO,
         &[moved(410.), press(MouseButton::Left)],
         Some((id, a)),
     )?;
-    advance(
+    let _ = advance(
         &mut r,
         Duration::ZERO,
         &[
@@ -154,7 +154,7 @@ fn delayed_edges_retain_cross_action_order_original_camera_and_cancellation() ->
         ],
         Some((id, b)),
     )?;
-    advance(&mut r, STEP * 3, &[], None)?;
+    let _ = advance(&mut r, STEP * 3, &[], None)?;
     let ticks = &r.app_resource::<History>().unwrap().ticks;
     let samples = ticks[0]
         .iter()
@@ -179,13 +179,13 @@ fn delayed_edges_retain_cross_action_order_original_camera_and_cancellation() ->
         ]
     );
     assert!(ticks[1..].iter().all(Vec::is_empty));
-    advance(
+    let _ = advance(
         &mut r,
         Duration::ZERO,
         &[press(MouseButton::Left), InputEvent::FocusLost],
         Some((id, b)),
     )?;
-    advance(&mut r, STEP, &[], None)?;
+    let _ = advance(&mut r, STEP, &[], None)?;
     let edges = &r.app_resource::<History>().unwrap().ticks[3];
     assert_eq!(edges.len(), 3);
     assert!(
@@ -226,7 +226,7 @@ fn teleport_resets_only_selected_histories_then_interpolation_resumes() -> Logic
         );
         let mut r = app.build_headless(id)?;
         for (dt, alpha) in [(STEP, 0.), (STEP / 4, 0.25), (STEP / 2, 0.75)] {
-            advance(&mut r, dt, &[], None)?;
+            let _ = advance(&mut r, dt, &[], None)?;
             let frame = r.extracted_frame().unwrap();
             for circle in frame.resolved_circles() {
                 let expected = if circle.position().y() == 0. {
@@ -239,7 +239,7 @@ fn teleport_resets_only_selected_histories_then_interpolation_resumes() -> Logic
             let expected = if jump_camera { 500. } else { 8. * alpha };
             assert!((frame.camera().center().x() - expected).abs() < 0.001);
         }
-        advance(&mut r, STEP - STEP / 4, &[], None)?;
+        let _ = advance(&mut r, STEP - STEP / 4, &[], None)?;
         let frame = r.extracted_frame().unwrap();
         assert!(
             frame
@@ -272,11 +272,11 @@ fn paused_release_and_round_trip_retire_handles_edges_and_camera_but_keep_settin
     let mut r = app.build_headless(first)?;
     let old = r.components::<Transform2d>().next().unwrap().0;
     let view = (r.world_generation(), Camera2d::new(Vec2::ZERO, 1.)?);
-    advance(&mut r, STEP, &[press(MouseButton::Left)], None)?;
+    let _ = advance(&mut r, STEP, &[press(MouseButton::Left)], None)?;
     r.set_paused(true);
-    advance(&mut r, STEP, &[release(MouseButton::Left)], None)?;
+    let _ = advance(&mut r, STEP, &[release(MouseButton::Left)], None)?;
     for state in [ButtonState::Pressed, ButtonState::Released] {
-        advance(
+        let _ = advance(
             &mut r,
             STEP,
             &[InputEvent::key(PhysicalKeyCode::Enter, state)],
@@ -290,7 +290,7 @@ fn paused_release_and_round_trip_retire_handles_edges_and_camera_but_keep_settin
     }
     assert_eq!(r.active_world_name(), "first");
     r.set_paused(false);
-    advance(
+    let _ = advance(
         &mut r,
         STEP,
         &[moved(450.), press(MouseButton::Right)],
@@ -335,10 +335,10 @@ fn one_shot_per_press_crosses_catch_up_once_and_overflow_is_reported() -> LogicR
     let id = world(&mut app, "events")?;
     let mut r = app.build_headless(id)?;
     let tap = [press(MouseButton::Right), release(MouseButton::Right)];
-    advance(&mut r, Duration::ZERO, &tap, None)?;
-    advance(&mut r, STEP * 4, &[], None)?;
-    advance(&mut r, STEP, &tap.repeat(3), None)?;
-    advance(&mut r, STEP * 2, &[], None)?;
+    let _ = advance(&mut r, Duration::ZERO, &tap, None)?;
+    let _ = advance(&mut r, STEP * 4, &[], None)?;
+    let _ = advance(&mut r, STEP, &tap.repeat(3), None)?;
+    let _ = advance(&mut r, STEP * 2, &[], None)?;
     let effects = r.app_resource::<Effects>().unwrap();
     assert_eq!(effects.delivered, [0, 4, 4]);
     assert_eq!(effects.dropped, 1);

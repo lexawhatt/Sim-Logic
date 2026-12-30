@@ -113,7 +113,11 @@ fn foreign_font_rejects_active_sources_but_not_disabled_sources() -> LogicResult
 fn shared_preparation_survives_frames_and_frame_updates_use_current_values() -> LogicResult {
     let mut app = application(limits(2, 128, 64))?;
     let font = font(&mut app)?;
-    let visual = label(font.clone(), "Привет", -30.0)?;
+    let visual = label(
+        font.clone(),
+        "\u{0410}\u{0411}\u{0412}\u{0430}\u{0431}\u{0432}",
+        -30.0,
+    )?;
     let shared = visual.clone();
     let text_pointer = visual.text().as_ptr();
     let metrics = visual.metrics();
@@ -242,7 +246,7 @@ fn font_registry_survives_world_replacement_and_foreign_candidates_stay_inactive
         let mut runner = app.build_headless(initial)?;
         let generation = runner.world_generation();
         let before = snapshot(&runner)?.resolved_screen_texts().to_vec();
-        advance(
+        let _ = advance(
             &mut runner,
             Duration::ZERO,
             &[InputEvent::key(

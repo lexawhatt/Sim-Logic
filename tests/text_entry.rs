@@ -42,7 +42,7 @@ fn unicode_order_once_and_atomic_rejection() -> LogicResult {
     let mut runner = runner()?;
     let viewport = LogicalViewport::new(320.0, 240.0)?;
     let text = [
-        TextEvent::Commit("Привет".into()),
+        TextEvent::Commit("\u{0410}\u{0411}\u{0412}\u{0430}\u{0431}\u{0432}".into()),
         TextEvent::Paste(" Latin".into()),
     ];
     let physical = [
@@ -59,7 +59,7 @@ fn unicode_order_once_and_atomic_rejection() -> LogicResult {
     assert_eq!(seen.text, text);
     assert_eq!(seen.order, ["physical", "text", "physical", "text"]);
     let invalid = [TextEvent::Preedit {
-        text: "я".into(),
+        text: "\u{044F}".into(),
         selection: Some((1, 2)),
     }];
     assert!(matches!(
@@ -67,7 +67,8 @@ fn unicode_order_once_and_atomic_rejection() -> LogicResult {
         FrameOutcome::Rejected(BeginFrameRejection::Text(TextInputError::InvalidSelection))
     ));
     assert_eq!(runner.resource::<Seen>().unwrap().frames, 1);
-    runner.advance_frame(FrameRequest::new(Duration::from_millis(20), &[], viewport));
+    let result = runner.advance_frame(FrameRequest::new(Duration::from_millis(20), &[], viewport));
+    assert!(matches!(result, FrameOutcome::Advanced(ref report) if report.failure().is_none()));
     assert_eq!(runner.resource::<Seen>().unwrap().text, text);
     Ok(())
 }
@@ -75,7 +76,7 @@ fn unicode_order_once_and_atomic_rejection() -> LogicResult {
 fn focus_loss_discards_commits_and_limits_are_exact() -> LogicResult {
     let mut runner = runner()?;
     let text = [TextEvent::Commit("discard".into())];
-    runner.advance_frame(
+    let result = runner.advance_frame(
         FrameRequest::new(
             Duration::ZERO,
             &[InputEvent::FocusLost],
@@ -83,10 +84,11 @@ fn focus_loss_discards_commits_and_limits_are_exact() -> LogicResult {
         )
         .with_text(&text),
     );
+    assert!(matches!(result, FrameOutcome::Advanced(ref report) if report.failure().is_none()));
     assert_eq!(runner.resource::<Seen>().unwrap().text, [TextEvent::Cancel]);
-    assert!(validate_text_events(&[TextEvent::Paste("я".repeat(8192))]).is_ok());
+    assert!(validate_text_events(&[TextEvent::Paste("\u{044F}".repeat(8192))]).is_ok());
     assert_eq!(
-        validate_text_events(&[TextEvent::Paste("я".repeat(8193))]),
+        validate_text_events(&[TextEvent::Paste("\u{044F}".repeat(8193))]),
         Err(TextInputError::LimitExceeded)
     );
     assert!(validate_text_events(&vec![TextEvent::Commit("a".repeat(16384)); 4]).is_ok());
@@ -179,9 +181,10 @@ struct Editor {
     gameplay: usize,
 }
 fn route_editor(input: FrameText, mut editor: ResMut<Editor>) {
+    editor.router.begin_frame(&input);
     for event in input.ordered() {
         match event {
-            EditorEvent::Physical(InputEvent::FocusLost) => {
+            EditorEvent::Physical(InputEvent::FocusLost | InputEvent::InteractionChanged) => {
                 editor.router.focus_lost();
             }
             EditorEvent::Physical(InputEvent::Key { key, state }) => {
@@ -222,7 +225,7 @@ fn same_frame_open_type_close_does_not_dispatch_note_keys_to_gameplay() -> Logic
     })?;
     let mut runner = app.build_headless(world)?;
     let text = [
-        TextEvent::Commit("Русский N/J/V".into()),
+        TextEvent::Commit("Notes — N/J/V".into()),
         TextEvent::Commit("discard".into()),
     ];
     let events = [
@@ -239,7 +242,7 @@ fn same_frame_open_type_close_does_not_dispatch_note_keys_to_gameplay() -> Logic
     );
     assert!(matches!(result, FrameOutcome::Advanced(ref report) if report.failure().is_none()));
     let editor = runner.resource::<Editor>().unwrap();
-    assert_eq!(editor.note, "Русский N/J/V");
+    assert_eq!(editor.note, "Notes — N/J/V");
     assert_eq!(editor.gameplay, 0);
     Ok(())
 }
@@ -251,4 +254,108 @@ fn modal_focus_loss_allows_fresh_press_without_a_native_release() {
     assert!(router.route(key, ButtonState::Pressed, false).is_some());
     assert_eq!(router.focus_lost().len(), 1);
     assert!(router.route(key, ButtonState::Pressed, false).is_some());
+}
+
+#[test]
+fn skipped_delivery_resynchronizes_unbound_keys_before_current_events() -> LogicResult {
+    use ButtonState::{Pressed, Released};
+    use PhysicalKeyCode::{KeyA, KeyD, Space};
+    #[derive(Resource)]
+    struct Probe {
+        router: ModalKeyboard<()>,
+        gaps: Vec<bool>,
+        events: Vec<(PhysicalKeyCode, ButtonState, bool)>,
+    }
+
+    let mut app = Application::<Action>::new(AppConfig::default())?;
+    let failed = app.register_world("failed", |_| Err(WorldBuildError::user("rejected")))?;
+    let camera = ActiveCamera2d::centered(1.0)?;
+    let world = app.register_world("source", move |world| {
+        world.spawn(camera)?;
+        world.insert_resource(Probe {
+            router: ModalKeyboard::new(()),
+            gaps: Vec::new(),
+            events: Vec::new(),
+        })?;
+        Ok(())
+    })?;
+    app.add_fallible_fixed_system(move |mut commands: Commands| -> LogicResult {
+        let intent = commands.new_transition_intent()?;
+        commands.replace_world(intent, failed)?;
+        Ok(())
+    });
+    app.add_frame_system(
+        |text: FrameText, input: FrameInput<Action>, mut probe: ResMut<Probe>| {
+            assert_eq!(input.delivery_interrupted(), text.delivery_interrupted());
+            probe.gaps.push(text.delivery_interrupted());
+            for event in probe.router.begin_frame(&text) {
+                probe.events.push((event.key, event.state, event.cancelled));
+            }
+            for event in text.ordered() {
+                if let EditorEvent::Physical(InputEvent::Key { key, state }) = event
+                    && let Some(event) = probe.router.route(key, state, false)
+                {
+                    probe.events.push((event.key, event.state, event.cancelled));
+                }
+            }
+        },
+    );
+    let mut r = app.build_headless(world)?;
+    let viewport = LogicalViewport::new(640., 480.)?;
+    let key = InputEvent::key;
+    let mut advance = |elapsed, events: &[InputEvent]| -> LogicResult<FrameUpdateStatus> {
+        let FrameOutcome::Advanced(report) =
+            r.advance_frame(FrameRequest::new(elapsed, events, viewport))
+        else {
+            return Err("unexpected rejection".into());
+        };
+        assert!(report.failure().is_none());
+        Ok(report.frame_update())
+    };
+    assert_eq!(
+        advance(Duration::ZERO, &[key(Space, Pressed), key(KeyA, Pressed)])?,
+        FrameUpdateStatus::Completed
+    );
+    // Space is released, A stays down and D is first pressed in the gap.
+    assert_eq!(
+        advance(
+            Duration::from_millis(20),
+            &[key(Space, Released), key(KeyD, Pressed)]
+        )?,
+        FrameUpdateStatus::SkippedForTransition
+    );
+    assert_eq!(
+        advance(
+            Duration::ZERO,
+            &[
+                key(Space, Pressed),
+                key(KeyA, Pressed),
+                key(KeyD, Pressed),
+                key(KeyD, Released),
+                key(KeyA, Released),
+                key(Space, Released),
+            ]
+        )?,
+        FrameUpdateStatus::Completed
+    );
+    assert_eq!(
+        advance(Duration::ZERO, &[key(KeyD, Pressed), key(KeyD, Released)])?,
+        FrameUpdateStatus::Completed
+    );
+    let probe = r.resource::<Probe>().unwrap();
+    assert_eq!(probe.gaps, [false, true, false]);
+    assert_eq!(
+        probe.events,
+        [
+            (Space, Pressed, false),
+            (KeyA, Pressed, false),
+            (KeyA, Released, true),
+            (Space, Released, true),
+            (Space, Pressed, false),
+            (Space, Released, false),
+            (KeyD, Pressed, false),
+            (KeyD, Released, false),
+        ]
+    );
+    Ok(())
 }

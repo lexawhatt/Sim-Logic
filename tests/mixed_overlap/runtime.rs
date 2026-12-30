@@ -178,7 +178,7 @@ fn both_query_orientations_filter_candidates_and_exclude_self_and_disabled()
     })?;
     let mut runner = application.build_headless(initial)?;
 
-    advance(&mut runner)?;
+    let _ = advance(&mut runner)?;
     let known = runner
         .resource::<KnownEntities>()
         .ok_or("known mixed entities should remain")?;
@@ -306,7 +306,7 @@ fn both_mixed_queries_reject_foreign_missing_and_disabled_source_handles()
     })?;
     let mut runner = application.build_headless(initial)?;
 
-    advance(&mut runner)?;
+    let _ = advance(&mut runner)?;
     let observation = runner
         .resource::<InvalidSourceObservation>()
         .ok_or("invalid mixed-source observation should remain")?;
@@ -399,7 +399,7 @@ fn mutable_source_can_test_a_proposed_transform_against_disjoint_rectangles()
     })?;
     let mut runner = application.build_headless(initial)?;
 
-    advance(&mut runner)?;
+    let _ = advance(&mut runner)?;
     let observation = runner
         .resource::<ProposedObservation>()
         .ok_or("proposed-transform observation should remain")?;

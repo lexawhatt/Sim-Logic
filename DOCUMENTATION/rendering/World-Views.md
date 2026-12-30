@@ -2,12 +2,29 @@
 
 [Documentation](../README.md) / Rendering
 
-The 0.4 development branch uses the sibling Engine 0.7.0-dev.1 checkout.
-Use that same path for any direct Engine dependency in your application.
-The [example](../../examples/world_views/main.rs) uses only public Logic APIs.
-Run `cargo run --locked --example world_views` in this checkout. Press Enter
-to replace the World, Space to pause, arrows to pan while paused, Q/E to zoom,
-and left click to mark a point. Escape exits.
+Show a scene through three cameras while the game advances just once.
+From the [development checkout](../Getting-Started.md#use-the-development-branch)
+run this with the default `desktop` feature.
+
+```bash
+cargo run --locked --example world_views
+```
+
+Look for the rectangular inset on the left and the tilted view on the
+right. Press Space to freeze the animation. While paused, pan the primary
+camera with the arrows, zoom with Q/E and left-click in the main view to
+mark a World point. Pan again. The mark moves with the scene and the HUD
+stays in the corner. Enter replaces the World. Escape exits.
+
+Read [game.rs](../../examples/world_views/game.rs) for animation and the
+paused editor camera, then [main.rs](../../examples/world_views/main.rs) for
+drawing. In `pass.add_view`, change the last layer from `Layer::DEFAULT` to
+`Layer::FOREGROUND`. The red markers should now also appear in the left
+inset. Only the filter for that camera changed.
+
+The example uses only public Logic APIs. If you depend on Engine directly,
+use `sim-engine = "=0.7.0"` from crates.io. If insets disappear at high
+resolutions, check [the target budget and omission report](#limits-and-diagnostics).
 
 ## One snapshot, multiple cameras
 
@@ -74,13 +91,25 @@ These are per submission. A secondary target always uses the full physical
 surface size, even for a small region. The combined nominal target cap is
 64 MiB by default, further restricted by the frame texture limit. Set
 `pass.set_target_limit(bytes)` to reduce or raise the cap. Size changes retire
-old targets before allocation. A storage or offscreen frame budget refusal
+old targets before allocation. The host reuses CPU boundary storage for two
+requests. Each callback starts with no active views, the snapshot camera,
+fresh geometry and the default target limit. A storage or offscreen frame budget refusal
 omits that view and remaining views. If the final composition exceeds budget,
 the host retries once without secondary views before presenting. An over-budget
 primary frame follows the normal presentation error policy.
 
 Read `DesktopRunReport::world_pass()` for the latest batch count, uploaded
-instance bytes, target sizes and omissions. `additional_views()`, `omitted_views()`
-and `image_uploads()` accumulate across completed compositions. These counters
+instance bytes, target sizes and omissions. Match its `frame_index` and
+`generation` to the callback's `DesktopSnapshot::frame_index` and
+`frame.world_generation()`. When `presented` is true, the first `views`
+requests were drawn in insertion order. A surface skip leaves `presented`
+false. A subsequent logic-only frame can leave the previous composition
+report in place. `additional_views()`, `omitted_views()` and `image_uploads()`
+accumulate across completed compositions. If the callback fails,
+`DesktopRunError::WorldPass { error, logic_frame }` carries the original
+error and the completed logical report for that exact frame. These counters
 do not measure latency or total device memory. The public [headless tests](../../tests/world_views.rs)
 exercise pause, picking, animation and replacement without a GPU.
+
+For a single camera following a player, see [camera following](../guides/Movement-and-Collision.md#follow-a-moving-entity).
+For a panel shared by every view, draw [one screen HUD](Screen-HUD.md).

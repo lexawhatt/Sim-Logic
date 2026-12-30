@@ -102,7 +102,7 @@ fn fallible_fixed_system_stops_stage_without_rolling_back_direct_writes()
         .components::<Transform2d>()
         .find(|(_, transform)| transform.translation() == Vec2::new(2.0, 0.0))
         .ok_or("direct Transform write should not be rolled back")?;
-    assert_eq!(transform.previous_translation(), Vec2::ZERO);
+    assert_eq!(transform.previous_translation(), transform.translation());
 
     let recovered = runner.advance_frame(FrameRequest::new(Duration::ZERO, &[], viewport()?));
     let FrameOutcome::Advanced(recovered_report) = recovered else {
@@ -280,8 +280,7 @@ fn fallible_startup_error_discards_replacement_candidate() -> Result<(), Box<dyn
 }
 
 #[test]
-fn fixed_failure_restores_previous_endpoint_but_keeps_current_mutation()
--> Result<(), Box<dyn Error>> {
+fn fixed_failure_snaps_both_endpoints_to_current_mutation() -> Result<(), Box<dyn Error>> {
     let mut application = Application::<TestAction>::new(AppConfig::default())?;
     application.approve_component::<Ball>()?;
     application.bind_key(PhysicalKeyCode::KeyD, TestAction::MoveRight)?;
@@ -296,7 +295,7 @@ fn fixed_failure_restores_previous_endpoint_but_keeps_current_mutation()
     })?;
     application.add_system(Stage::FixedUpdate, move_ball);
     application.add_fallible_system(Stage::FixedUpdate, follow_ball);
-    application.add_system(Stage::FixedUpdate, require_missing_fixed_resource);
+    application.add_fallible_fixed_system(|| Err("failure after movement"));
 
     let mut runner = application.build_headless(world_a)?;
 
@@ -322,13 +321,13 @@ fn fixed_failure_restores_previous_endpoint_but_keeps_current_mutation()
     let Some((_, transform)) = runner.components::<Transform2d>().next() else {
         panic!("partially updated ball should remain alive");
     };
-    assert_eq!(transform.previous_translation(), Vec2::new(1.0, 0.0));
+    assert_eq!(transform.previous_translation(), transform.translation());
     assert!(transform.translation().x() > 1.9);
     assert_eq!(transform.translation().y(), 0.0);
     let Some((_, camera)) = runner.components::<ActiveCamera2d>().next() else {
         panic!("partially updated camera should remain alive");
     };
-    assert_eq!(camera.previous_center(), Vec2::ZERO);
+    assert_eq!(camera.previous_center(), camera.center());
     assert!(camera.center().x() > 1.9);
     assert_eq!(camera.center().y(), 0.0);
     Ok(())
@@ -390,7 +389,7 @@ fn failed_fixed_tick_can_pause_extract_and_resume_retained_work() -> Result<(), 
         .components::<ActiveCamera2d>()
         .next()
         .ok_or("failed World should retain its camera")?;
-    assert!((failed_camera.previous_center().x() - 0.0).abs() < 0.001);
+    assert_eq!(failed_camera.previous_center(), failed_camera.center());
     assert!((failed_camera.center().x() - 1.2).abs() < 0.001);
 
     runner.set_paused(true);
@@ -431,5 +430,73 @@ fn failed_fixed_tick_can_pause_extract_and_resume_retained_work() -> Result<(), 
         .ok_or("resumed World should retain its transform")?;
     assert!((transform.previous_translation().x() - 1.2).abs() < 0.001);
     assert!((transform.translation().x() - 1.8).abs() < 0.001);
+    Ok(())
+}
+
+#[test]
+fn continuation_without_a_tick_never_replays_the_last_motion_segment() -> Result<(), Box<dyn Error>>
+{
+    let mut config = AppConfig::default();
+    config.set_time(TimeConfig::new(Duration::from_millis(10), 8)?);
+    let mut app = Application::<TestAction>::new(config)?;
+    app.approve_component::<Ball>()?;
+    let camera = camera()?;
+    let circle = circle(Color::WHITE)?;
+    let world = app.register_world("resumable", move |world| {
+        world.spawn(camera)?;
+        world.spawn((Ball, Transform2d::default(), circle))?;
+        Ok(())
+    })?;
+    app.add_fallible_fixed_system(
+        |time: FixedTime, mut transforms: Query<&mut Transform2d>| -> Result<(), Box<dyn Error>> {
+            if time.tick_index() == 1 {
+                return Err("deliberate failure".into());
+            }
+            transforms
+                .single_mut()?
+                .set_translation(Vec2::new(10., 0.))?;
+            Ok(())
+        },
+    );
+    app.add_fallible_fixed_system(follow_ball);
+    let mut runner = app.build_headless(world)?;
+    for (millis, expected) in [
+        (19, Some(9.)),
+        (1, None),
+        (0, Some(10.)),
+        (5, Some(10.)),
+        (5, Some(10.)),
+    ] {
+        let (FrameOutcome::Advanced(report), fresh) = runner.advance_frame_with_snapshot(
+            FrameRequest::new(Duration::from_millis(millis), &[], viewport()?),
+        ) else {
+            panic!("unexpected rejection")
+        };
+        if let Some(x) = expected {
+            assert_eq!(
+                report.frame_update(),
+                crate::headless::FrameUpdateStatus::Completed
+            );
+            let frame = fresh.ok_or("missing fresh snapshot")?;
+            assert!((frame.resolved_circles()[0].position().x() - x).abs() < 0.001);
+            assert!((frame.camera().center().x() - x).abs() < 0.001);
+        } else {
+            assert!(fresh.is_none());
+            assert!(report.failure().is_some());
+            assert_eq!(
+                report.frame_update(),
+                crate::headless::FrameUpdateStatus::SkippedForFailure
+            );
+            assert_eq!(
+                runner
+                    .extracted_frame()
+                    .ok_or("missing previous snapshot")?
+                    .camera()
+                    .center()
+                    .x(),
+                9.
+            );
+        }
+    }
     Ok(())
 }

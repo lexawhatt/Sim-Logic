@@ -60,6 +60,7 @@ impl AudioOutputConfig {
     /// channels, and sample format. It never selects another output device.
     /// The device-default buffer is not bounded by the requested frame count;
     /// [`AudioOutputInfo`] reports when this explicit fallback was used.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_device_buffer_fallback(mut self, enabled: bool) -> Self {
         self.device_buffer_fallback = enabled;
         self

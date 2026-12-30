@@ -47,7 +47,7 @@ fn image_board_moves_crops_replaces_world_and_exits_through_public_runtime() -> 
             .all(|row| row.image() == asset)
     );
 
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::from_millis(100),
         &[
@@ -58,7 +58,7 @@ fn image_board_moves_crops_replaces_world_and_exits_through_public_runtime() -> 
     let moved = runner.component::<ScreenImageVisual>(movable)?;
     assert!(moved.position().to_vec2().x() > before.position().to_vec2().x());
     assert_eq!(moved.source_region(), Some(ImageRegion::new(0, 0, 8, 4)?));
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[

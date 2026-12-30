@@ -2,23 +2,35 @@
 
 [Documentation](../README.md) / Guides
 
-Sim;Logic accepts a cursor position and left, right, or middle mouse buttons
-through the same headless input path as keyboard events. Bind a mouse button
-to an action with `Application::bind_mouse_button`. Binding a physical button
-twice returns `DuplicateMouseBinding` and preserves its original binding.
-
-Try the complete [click_to_place example](../../examples/click_to_place/main.rs):
+Place a marker where the mouse button went down, even if the cursor has
+already moved by the time your game updates. Run this from the
+[development checkout](../Getting-Started.md#use-the-development-branch)
+with the default `desktop` feature.
 
 ```bash
-cargo run --release --example click_to_place
+cargo run --locked --example click_to_place
 ```
 
-Left-click places a circle at the next fixed update. Right-click clears all
-placed circles; if placement and clear arrive in the same fixed tick, clear
-takes priority. Escape exits. The scene permits at most 128 placed circles,
-and further placement presses do nothing until space is freed. A press without
-a known cursor position does nothing. Creation and clearing use deferred
-Commands, so the structural changes appear at the fixed stage barrier.
+Left-click and immediately move the mouse. A blue circle should appear at
+the press position on the next fixed tick. Right-click clears all markers.
+Escape exits. In [game.rs](../../examples/click_to_place/game.rs), follow
+`bind_mouse_button` in `build_application` to `place_markers`. Change
+`MAX_MARKERS` from 128 to 3. A fourth click now does nothing until you clear
+the markers. The same constant also sets the entity and command limits.
+
+When placement and clear reach the same tick, the example gives clear
+priority. A press without a known position does nothing. Spawning and
+clearing use [deferred Commands](Runtime.md#immediate-changes-and-deferred-commands).
+These rules live in the example, so you can change them without changing
+the input bindings.
+
+**Choose the input value that answers your question.** Use `held` for
+continuous movement, `pressed` for each new press, and `edges` for gestures
+where press and release order matters. An edge is one change of button state.
+You can bind the left, right or middle button through `bind_mouse_button`.
+Binding the same physical button twice returns `DuplicateMouseBinding` and
+preserves its original action. For keyboard movement, see
+[Moving Ball](../examples/Moving-Ball.md).
 
 ## Position at the click
 
@@ -37,7 +49,10 @@ before a System reads the frame. Keyboard edges and runtime-generated
 cancellation releases have no pointer sample. A mouse edge with no known
 position is still a valid action occurrence and carries `None`.
 
-For example, these events produce a press at A and a latest position of B:
+To check this without relying on hand speed, run this program with the
+[headless setup](../Getting-Started.md#use-the-development-branch). It sends
+three events in one frame. The frame has no fixed tick, but `FrameUpdate`
+still receives the press at A and the latest position B.
 
 ```rust
 use sim_logic::prelude::*;
@@ -51,13 +66,33 @@ fn main() -> LogicResult {
         InputEvent::mouse_button(MouseButton::Left, ButtonState::Pressed),
         InputEvent::pointer_moved(b),
     ];
-    assert_eq!(events.len(), 3);
+    let mut app = Application::<u8>::new(AppConfig::default())?;
+    app.bind_mouse_button(MouseButton::Left, 1)?;
+    let camera = ActiveCamera2d::centered(20.0)?;
+    let initial = app.register_world("click", move |world| {
+        world.spawn(camera)?;
+        Ok(())
+    })?;
+    app.add_frame_system(move |input: FrameInput<u8>| {
+        let press = input.pressed(1).next().expect("expected a left click");
+        assert_eq!(press.pointer(), Some(a));
+        assert_eq!(input.pointer(), Some(b));
+    });
+
+    let mut runner = app.build_headless(initial)?;
+    let request = FrameRequest::new(std::time::Duration::ZERO, &events, viewport);
+    let report = match runner.advance_frame(request) {
+        FrameOutcome::Advanced(report) => report,
+        FrameOutcome::Rejected(error) => return Err(error.into()),
+    };
+    assert!(report.failure().is_none(), "{:?}", report.failure());
+    assert_eq!(report.fixed_ticks_attempted(), 0);
+    assert_eq!(report.frame_update(), FrameUpdateStatus::Completed);
     Ok(())
 }
 ```
 
-Pass that slice in a `FrameRequest` to drive a headless runner. A frame's
-current viewport does not replace the viewport already recorded in a sample.
+A frame's current viewport does not replace the viewport recorded in a sample.
 When a headless host changes geometry around a stationary pointer, it submits
 a refreshed `InputEvent::pointer_moved` sample explicitly.
 The [public pointer tests](../../tests/pointer_input/runtime.rs) exercise event
@@ -97,8 +132,9 @@ validated profile at once. The last request takes effect at the start of the
 next accepted frame. Entering capture or replacing a profile discards pending
 fixed edges and cancels all held actions under the old mapping with
 `BindingsChanged`. A button already down stays suppressed until released.
-Synthetic releases count against the same input limit. A rejected frame
-does not commit a new profile or advance the capture state. See the
+These binding-reset releases have their own allowance, one per supported
+control, so replacing a profile still works with a smaller physical event limit.
+A rejected frame does not commit a new profile or advance the capture state. See the
 [settings example in the public tests](../../tests/runtime_bindings.rs).
 
 ## Wheel scrolling
@@ -159,10 +195,16 @@ An ordinary release and a cancelled interaction both appear in
 | Actual key/button release | `None` | The physical control was released normally. |
 | Pointer leaves or becomes unavailable | `Some(InputCancellationReason::PointerLeft)` | End the held mouse interaction without confirming it. Keyboard holds are unaffected. |
 | Window loses focus | `Some(InputCancellationReason::FocusLost)` | End held mapped keyboard and mouse interactions without confirming them. |
+| Overlay changes mode | `Some(InputCancellationReason::InteractionChanged)` | Release controls owned by the previous mode even if the window still has focus. |
+| Bindings change or exclusive button capture starts | `Some(InputCancellationReason::BindingsChanged)` | End interactions associated with the old control mapping. |
 
 For a release-to-confirm interaction, handle cancellation first:
 
-```rust,ignore
+```rust,no_run
+# use sim_logic::prelude::*;
+# #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+# enum Action { Activate }
+# fn handle(input: FrameInput<Action>) {
 for edge in input.released(Action::Activate) {
     if edge.is_cancelled() {
         // Cancel the interaction belonging to edge.control().
@@ -170,6 +212,7 @@ for edge in input.released(Action::Activate) {
     }
     // Finish the ordinary interaction using this edge's event-time sample.
 }
+# }
 ```
 
 The application still owns what "cancel" and "finish" mean. This is not
@@ -190,7 +233,7 @@ edge; it does not replace or reuse the earlier press token.
 Try the scripted [input_cancellation example](../../examples/input_cancellation/main.rs):
 
 ```bash
-cargo run --no-default-features --example input_cancellation
+cargo run --locked --no-default-features --example input_cancellation
 ```
 
 It creates no window, renderer, or font. Four headless frames print each
@@ -220,7 +263,11 @@ Negative and outside positions are valid and are never clamped.
 explicitly chooses the camera. The click-to-place example reads the canonical
 `ActiveCamera2d`, which it keeps static, and converts each edge separately:
 
-```rust,ignore
+```rust,no_run
+# use sim_logic::prelude::*;
+# #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+# enum DemoAction { Place }
+# fn place(input: FixedInput<DemoAction>, camera: &ActiveCamera2d) -> LogicResult {
 for edge in input.pressed(DemoAction::Place) {
     let Some(pointer) = edge.pointer() else {
         continue;
@@ -228,6 +275,8 @@ for edge in input.pressed(DemoAction::Place) {
     let position = pointer.world_position(camera.camera())?;
     // Apply the example's object limit before queuing a spawn at position.
 }
+# Ok(())
+# }
 ```
 
 This helper converts a screen point onto the camera's depth-zero plane. It
@@ -250,18 +299,20 @@ latest continuous pointer remains available in later catch-up ticks even
 though those ticks receive no repeated edges.
 
 Input parameters are stage-specific: `FrameInput` exposes no pointer or
-actions in FixedUpdate; `FixedInput` exposes none in FrameUpdate. Startup has
-no input resources, so input System parameters cannot be used there.
+actions in FixedUpdate. `FixedInput` exposes none in FrameUpdate. Neither
+physical input parameter is available in Startup. `FrameText` is available
+there as an empty stream.
 Ordinary stage cleanup clears delivered edges and keeps the application's
 continuous pointer state.
 
-Pause continues to collect pointer movement and frame edges. As with keyboard
+Explicit pause and a zero time scale both continue collecting pointer movement
+and frame edges. As with keyboard
 input, fixed edges are discarded on entering pause and are not queued while
 paused. Resuming keeps the current position and held controls without replaying
 old clicks.
 World replacement likewise clears old causal edges while preserving the
-application-owned pointer and held state. The target's Startup has no input
-resources; its later update stages see the preserved continuous state.
+application-owned pointer and held state. The target sees the preserved
+continuous state in its later update stages.
 
 ## Leaving, resizing, and desktop delivery
 
@@ -310,8 +361,14 @@ desktop error.
 
 For a first-person camera, register the optional application resource once:
 
-```rust,ignore
-app.register_app_resource(PointerCapture::default())?;
+```rust
+use sim_logic::prelude::*;
+
+fn main() -> LogicResult {
+    let mut app = Application::<u8>::new(AppConfig::default())?;
+    app.register_app_resource(PointerCapture::default())?;
+    Ok(())
+}
 ```
 
 A frame system can borrow `AppResMut<PointerCapture>` and call `request_lock()`
@@ -373,9 +430,12 @@ boundary.
 
 `AppConfig::set_input_event_limit` sets three separate bounds with the same
 value: physical events in a frame, logical edges generated for that frame,
-and logical edges retained for the next fixed delivery. A single pointer leave
-can generate up to three release edges; a focus-loss event can additionally
-release every held mapped key. Physical event count alone is therefore not
+and logical edges retained for the next fixed delivery. Rebinding has extra
+capacity for its own cancellation edges, up to one per supported control.
+A low event limit therefore cannot strand held actions when the profile changes.
+
+A single pointer leave can generate up to three release edges. A focus-loss
+event can additionally release every held mapped key. Physical event count alone is therefore not
 sufficient. The runtime preflights the complete batch before changing held
 state or publishing edges. Frame edge limits still apply while paused. A
 rejected collection leaves held controls, the pointer, occurrence identities,
@@ -398,5 +458,12 @@ For explicit press/release ownership, use the small
 It uses these source/cancellation fields and caller-selected rectangle hits.
 It does not consume these snapshots or add an OS pointer grab. Wheel input
 and explicit keyboard-focus helpers are available, but their routing remains
-application policy. Touch, pen and text entry/IME are not implemented.
+application policy. For committed Unicode, editing commands and temporary IME
+preedit, read [FrameText in FrameUpdate](Text-Entry.md). Physical keys report
+control locations. `FrameText::ordered()` combines raw physical and semantic events
+in collection order. Touch and pen are unsupported.
 Drawing a `ScreenRectangleVisual` alone still does not capture input.
+
+For buttons that should activate only on release inside the same target,
+continue with [button ownership](../rendering/Screen-HUD.md#buttons-and-local-input-ownership).
+To make clicks match a paused camera, try [World views](../rendering/World-Views.md).

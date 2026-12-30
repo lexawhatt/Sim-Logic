@@ -10,14 +10,14 @@ fn one_focus_loss_expansion_is_rejected_atomically_even_while_paused() -> LogicR
         let mut runner = runner(27, true)?;
         runner.set_paused(true);
         let position = sample(40.0)?;
-        advance(
+        let _ = advance(
             &mut runner,
             Duration::ZERO,
             &[InputEvent::pointer_moved(position)],
         )?;
         let presses = all_presses();
-        advance(&mut runner, Duration::ZERO, &presses[..27])?;
-        advance(&mut runner, Duration::ZERO, &presses[27..])?;
+        let _ = advance(&mut runner, Duration::ZERO, &presses[..27])?;
+        let _ = advance(&mut runner, Duration::ZERO, &presses[27..])?;
         runner.set_paused(paused);
         let before = last_frame(&runner)?.clone();
         let frame_count = probe(&runner)?.frames.len();
@@ -46,13 +46,13 @@ fn one_focus_loss_expansion_is_rejected_atomically_even_while_paused() -> LogicR
 
         // A physical release makes the complete cancellation fit. The rejected
         // attempt must not have silently cleared the other 27 held controls.
-        advance(
+        let _ = advance(
             &mut runner,
             STEP,
             &[mouse(MouseButton::Middle, ButtonState::Released)],
         )?;
         assert_eq!(last_frame(&runner)?.releases.len(), 1);
-        advance(&mut runner, STEP, &[InputEvent::FocusLost])?;
+        let _ = advance(&mut runner, STEP, &[InputEvent::FocusLost])?;
         let frame = last_frame(&runner)?;
         assert_eq!(frame.releases.len(), 27);
         assert!(frame.releases.iter().all(|edge| edge.is_cancelled()));
@@ -67,7 +67,7 @@ fn retained_fixed_limit_preserves_pointer_pending_edges_and_time_on_rejection() 
     let mut runner = runner(4, false)?;
     let old_pointer = sample(10.0)?;
     let new_pointer = sample(90.0)?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -76,7 +76,7 @@ fn retained_fixed_limit_preserves_pointer_pending_edges_and_time_on_rejection() 
             mouse(MouseButton::Left, ButtonState::Pressed),
         ],
     )?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[key(PhysicalKeyCode::KeyW, ButtonState::Pressed)],
@@ -108,14 +108,14 @@ fn retained_fixed_limit_preserves_pointer_pending_edges_and_time_on_rejection() 
     assert!(last_frame(&runner)?.held);
     assert_eq!(last_frame(&runner)?.pointer, Some(old_pointer));
 
-    advance(&mut runner, STEP, &[])?;
+    let _ = advance(&mut runner, STEP, &[])?;
     let fixed = probe(&runner)?.fixed.last().ok_or("fixed observation")?;
     assert_eq!(fixed.presses.len(), 3);
     assert!(fixed.releases.is_empty());
     assert_eq!(fixed.pointer, Some(old_pointer));
     assert!(fixed.held);
 
-    advance(&mut runner, STEP, &[InputEvent::FocusLost])?;
+    let _ = advance(&mut runner, STEP, &[InputEvent::FocusLost])?;
     let frame = last_frame(&runner)?;
     assert_eq!(frame.releases.len(), 3);
     assert!(frame.releases.iter().all(|edge| edge.is_cancelled()));
@@ -128,7 +128,7 @@ fn retained_fixed_limit_preserves_pointer_pending_edges_and_time_on_rejection() 
 fn fresh_press_after_loss_counts_toward_generated_edge_budget() -> LogicResult {
     let mut runner = runner(2, false)?;
     runner.set_paused(true);
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -153,7 +153,7 @@ fn fresh_press_after_loss_counts_toward_generated_edge_budget() -> LogicResult {
         ))
     ));
     assert_eq!(last_frame(&runner)?, &before);
-    advance(&mut runner, Duration::ZERO, &[InputEvent::FocusLost])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[InputEvent::FocusLost])?;
     assert_eq!(last_frame(&runner)?.releases.len(), 2);
     assert!(!last_frame(&runner)?.held);
     Ok(())

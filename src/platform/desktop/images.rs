@@ -556,9 +556,6 @@ fn preflight_with_target(
                     .get(index)
                     .ok_or(DesktopImageError::InvalidDrawPlan)?;
                 let image = visual.image();
-                if visual.clip() == crate::screen::ScreenClip::Empty {
-                    continue;
-                }
                 let asset = registry.get(image).ok_or(DesktopImageError::MissingAsset {
                     source: visual.source(),
                     image,
@@ -577,9 +574,7 @@ fn preflight_with_target(
                     .resolved_screen_texts()
                     .get(index)
                     .ok_or(super::text::DesktopTextError::InvalidDrawPlan)?;
-                if draw_plan::visible(text) {
-                    account_texts(&mut work, referenced, std::slice::from_ref(text))?;
-                }
+                account_texts(&mut work, referenced, std::slice::from_ref(text))?;
             }
         }
     }
@@ -839,9 +834,6 @@ fn submit(
                     .resolved_screen_images()
                     .get(index)
                     .ok_or(DesktopImageError::InvalidDrawPlan)?;
-                if visual.clip() == crate::screen::ScreenClip::Empty {
-                    continue;
-                }
                 let image = images.resources.get(visual.image()).ok_or(
                     DesktopImageError::MissingAsset {
                         source: visual.source(),
@@ -1219,3 +1211,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "composition_tests.rs"]
+mod composition_tests;

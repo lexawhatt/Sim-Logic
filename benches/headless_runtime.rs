@@ -16,6 +16,8 @@ use sim_logic::prelude::*;
 
 #[path = "headless_runtime/buttons.rs"]
 mod buttons;
+#[path = "headless_runtime/fixed_overlap.rs"]
+mod fixed_overlap;
 #[path = "headless_runtime/images.rs"]
 mod images;
 #[path = "headless_runtime/input_cancellation.rs"]
@@ -395,7 +397,7 @@ fn build_runner(circle_count: usize) -> Result<HeadlessRunner<BenchAction>, Box<
 
 fn advance(runner: &mut HeadlessRunner<BenchAction>) -> Result<usize, Box<dyn Error>> {
     let report = advance_report(runner)?;
-    black_box(report);
+    let _ = black_box(report);
     let circles = runner
         .extracted_frame()
         .ok_or_else(|| io::Error::other("benchmark frame was not extracted"))?
@@ -695,7 +697,7 @@ fn advance_fixed_ticks(
         ))
         .into());
     }
-    black_box(report);
+    let _ = black_box(report);
     Ok(())
 }
 
@@ -761,7 +763,7 @@ fn advance_empty_fixed(
         ))
         .into());
     }
-    black_box(report);
+    let _ = black_box(report);
     Ok(())
 }
 
@@ -849,7 +851,7 @@ fn move_rectangle_until_blocked(
     if walls.has_overlap_with_circle(entity.handle(), &proposed, collider)? {
         checksum.0 = checksum.0.wrapping_add(1);
     } else {
-        transform.set_translation(proposed.translation())?;
+        *transform = proposed;
     }
     Ok(())
 }
@@ -950,14 +952,14 @@ fn build_linear_motion_runner() -> Result<HeadlessRunner<BenchAction>, Box<dyn E
 fn run_linear_motion_case() -> Result<(), Box<dyn Error>> {
     let mut runner = build_linear_motion_runner()?;
     for _ in 0..WARM_UP_FRAMES {
-        black_box(advance_report(&mut runner)?);
+        let _ = black_box(advance_report(&mut runner)?);
     }
 
     begin_allocation_count();
     let measure_start = Instant::now();
     let measured_result = (|| -> Result<(), Box<dyn Error>> {
         for _ in 0..ALLOCATION_CHECK_FRAMES {
-            black_box(advance_report(&mut runner)?);
+            let _ = black_box(advance_report(&mut runner)?);
         }
         Ok(())
     })();
@@ -966,12 +968,9 @@ fn run_linear_motion_case() -> Result<(), Box<dyn Error>> {
     measured_result?;
 
     let step = LINEAR_MOTION_VELOCITY * FIXED_STEP.as_secs_f32();
-    let mut expected_previous = Vec2::ZERO;
-    let mut expected_current = Vec2::ZERO;
-    for _ in 0..(WARM_UP_FRAMES + ALLOCATION_CHECK_FRAMES) {
-        expected_previous = expected_current;
-        expected_current += step;
-    }
+    let ticks = (WARM_UP_FRAMES + ALLOCATION_CHECK_FRAMES) as f32;
+    let expected_previous = step * (ticks - 1.0);
+    let expected_current = step * ticks;
     let mut transform_count = 0usize;
     for (_, transform) in runner.components::<Transform2d>() {
         let current = transform.translation();
@@ -1029,14 +1028,14 @@ fn build_acceleration_motion_runner() -> Result<HeadlessRunner<BenchAction>, Box
 fn run_acceleration_motion_case() -> Result<(), Box<dyn Error>> {
     let mut runner = build_acceleration_motion_runner()?;
     for _ in 0..WARM_UP_FRAMES {
-        black_box(advance_report(&mut runner)?);
+        let _ = black_box(advance_report(&mut runner)?);
     }
 
     begin_allocation_count();
     let measure_start = Instant::now();
     let measured_result = (|| -> Result<(), Box<dyn Error>> {
         for _ in 0..ALLOCATION_CHECK_FRAMES {
-            black_box(advance_report(&mut runner)?);
+            let _ = black_box(advance_report(&mut runner)?);
         }
         Ok(())
     })();
@@ -1046,13 +1045,16 @@ fn run_acceleration_motion_case() -> Result<(), Box<dyn Error>> {
 
     let seconds = FIXED_STEP.as_secs_f32();
     let mut expected_velocity = ACCELERATION_MOTION_INITIAL_VELOCITY;
+    let mut accumulated = [0.0_f64; 2];
     let mut expected_previous = Vec2::ZERO;
-    let mut expected_current = Vec2::ZERO;
     for _ in 0..(WARM_UP_FRAMES + ALLOCATION_CHECK_FRAMES) {
         expected_velocity += ACCELERATION_MOTION_ACCELERATION * seconds;
-        expected_previous = expected_current;
-        expected_current += expected_velocity * seconds;
+        let step = expected_velocity * seconds;
+        expected_previous = Vec2::new(accumulated[0] as f32, accumulated[1] as f32);
+        accumulated[0] += f64::from(step.x());
+        accumulated[1] += f64::from(step.y());
     }
+    let expected_current = Vec2::new(accumulated[0] as f32, accumulated[1] as f32);
 
     let mut transform_count = 0usize;
     for (entity, transform) in runner.components::<Transform2d>() {
@@ -1128,14 +1130,14 @@ fn run_digital_motion_case() -> Result<(), Box<dyn Error>> {
     ];
     advance_input_snapshot_frame(&mut runner, Duration::ZERO, &pressed, 0)?;
     for _ in 0..WARM_UP_FRAMES {
-        black_box(advance_report(&mut runner)?);
+        let _ = black_box(advance_report(&mut runner)?);
     }
 
     begin_allocation_count();
     let measure_start = Instant::now();
     let measured_result = (|| -> Result<(), Box<dyn Error>> {
         for _ in 0..ALLOCATION_CHECK_FRAMES {
-            black_box(advance_report(&mut runner)?);
+            let _ = black_box(advance_report(&mut runner)?);
         }
         Ok(())
     })();
@@ -1145,12 +1147,9 @@ fn run_digital_motion_case() -> Result<(), Box<dyn Error>> {
 
     let direction = Vec2::ONE.normalized();
     let step = direction * (DIGITAL_MOTION_SPEED * FIXED_STEP.as_secs_f32());
-    let mut expected_previous = Vec2::ZERO;
-    let mut expected_current = Vec2::ZERO;
-    for _ in 0..(WARM_UP_FRAMES + ALLOCATION_CHECK_FRAMES) {
-        expected_previous = expected_current;
-        expected_current += step;
-    }
+    let ticks = (WARM_UP_FRAMES + ALLOCATION_CHECK_FRAMES) as f32;
+    let expected_previous = step * (ticks - 1.0);
+    let expected_current = step * ticks;
     let mut transform_count = 0usize;
     for (_, transform) in runner.components::<Transform2d>() {
         let current = transform.translation();
@@ -1256,7 +1255,7 @@ fn advance_input_snapshot_frame(
         ))
         .into());
     }
-    black_box(report);
+    let _ = black_box(report);
     Ok(())
 }
 
@@ -2555,7 +2554,7 @@ fn advance_frame_only(runner: &mut HeadlessRunner<BenchAction>) -> Result<(), Bo
     if report.fixed_ticks_attempted() != 0 {
         return Err(io::Error::other("zero-time overlap frame ran a fixed tick").into());
     }
-    black_box(report);
+    let _ = black_box(report);
     Ok(())
 }
 
@@ -2850,7 +2849,8 @@ fn run_mixed_overlap_suite() -> Result<(), Box<dyn Error>> {
 fn run_overlap_suite() -> Result<(), Box<dyn Error>> {
     run_circle_overlap_suite()?;
     run_rectangle_overlap_suite()?;
-    run_mixed_overlap_suite()
+    run_mixed_overlap_suite()?;
+    fixed_overlap::run()
 }
 
 fn run_exit_allocation_case() -> Result<(), Box<dyn Error>> {
@@ -2906,6 +2906,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !std::env::args().any(|argument| argument == "--bench") {
         println!("headless runtime benchmark skipped outside `cargo bench`");
         return Ok(());
+    }
+    if std::env::args().any(|argument| argument == "--fixed-overlap-only") {
+        return fixed_overlap::run();
     }
     if std::env::args().any(|argument| argument == "--circle-overlap-only") {
         println!("Sim;Logic circle-overlap benchmark");

@@ -2,9 +2,38 @@
 
 [Documentation](../README.md) / Guides
 
-The [getting-started program](../Getting-Started.md) is a complete runnable
-setup. The fragments below show changes you can make to that setup. For stage
-order and World replacement, see [Runtime](Runtime.md).
+A coin disappears when collected. Its point should still count after the
+player enters another room. Decide who owns each value before writing a
+System.
+
+- Attach a **component** to each object that needs its own value, such as a
+  coin's position. An empty marker like `Coin` lets a query select just coins.
+- Store one value for this room, such as its remaining time, in a **World Resource**.
+- Keep the player's total score in an **Application Resource** so the next
+  room can read it.
+- Send an **event** for an occurrence like picking up a coin. A later System
+  in the same stage can turn it into a durable change to the score.
+
+Trace just the event and score in [two_worlds.rs](../../examples/two_worlds.rs).
+Run this from the [development checkout](../Getting-Started.md#use-the-development-branch)
+with the default features disabled.
+
+```bash
+cargo run --locked --no-default-features --example two_worlds
+```
+
+The last line should read `frame=3 play=false score=1 shown=Some(1)`.
+Find `collect`, which writes a `Point`, then `count`, which updates `Score`.
+Try starting with a bonus by changing `Score::default()` to `Score(4)`.
+Update `assert_eq!(points, 1)` and `then_some(1)` to expect 5. Run again.
+Only the starting score changed. The same one event still awards one point,
+and the results screen now reads five.
+
+[Coin Pickup](../examples/Coin-Pickup.md) uses a similar event for a
+different goal. It stores `Score` in the World because restarting the round
+should reset it. Compare `world.insert_resource` there with
+`app.register_app_resource` in `two_worlds`. See
+[Runtime](Runtime.md#replacing-the-world) for the order of a room change.
 
 ## Approve custom components before startup
 
@@ -23,20 +52,49 @@ entities in its replacement. Store your own persistent IDs in application data.
 
 ## Build initial entities in the factory
 
-`WorldBuilder::spawn` creates an entity immediately in the isolated candidate.
-For a fixed small array, `spawn_array` validates the bundle and total capacity
-before creating its first entity:
+The function passed to `register_world` builds the next World in isolation.
+Each call to `world.spawn` creates one entity immediately. A tuple such as
+`(Enemy, position, visual)` attaches all three components to **one** entity.
+Here `Enemy` is a marker, the Transform tells Logic where to draw, and the
+visual describes what to draw. All three enemies can share the same appearance
+while keeping independent positions.
 
-```rust,ignore
-let enemies = world.spawn_array([
-    (Enemy, Transform2d::from_xy(-4.0, 0.0)?, enemy_visual),
-    (Enemy, Transform2d::from_xy( 0.0, 0.0)?, enemy_visual),
-    (Enemy, Transform2d::from_xy( 4.0, 0.0)?, enemy_visual),
-])?;
+For a fixed small array, `spawn_array` validates the bundle and total capacity
+before creating its first entity. Validate coordinates during setup, before
+registering the repeatable factory. The factory returns `WorldBuildError`,
+which cannot absorb a `VisualValueError` through `?`.
+
+```rust
+use sim_logic::prelude::*;
+
+#[derive(Component)]
+struct Enemy;
+
+fn main() -> LogicResult {
+    let mut app = Application::<u8>::new(AppConfig::default())?;
+    app.approve_component::<Enemy>()?;
+    let camera = ActiveCamera2d::centered(12.0)?;
+    let visual = CircleVisual::new(1.0, Color::WHITE)?;
+    let positions = [
+        Transform2d::from_xy(-4.0, 0.0)?,
+        Transform2d::from_xy(0.0, 0.0)?,
+        Transform2d::from_xy(4.0, 0.0)?,
+    ];
+    let initial = app.register_world("room", move |world| {
+        world.spawn(camera)?;
+        world.spawn_array(positions.map(|position| (Enemy, position, visual)))?;
+        Ok(())
+    })?;
+    let runner = app.build_headless(initial)?;
+    assert_eq!(runner.components::<Enemy>().count(), 3);
+    Ok(())
+}
 ```
 
-Returned handles match input order. This is a convenience for fixed arrays,
-not a dynamic bulk-insertion performance guarantee.
+The assertion counts the three entities with an `Enemy` marker. The camera
+also has its own entity and does not match that query. Add a fourth position
+and change the expected count to four. Returned handles match input order.
+For dynamically sized workloads, measure insertion costs separately.
 
 ## Defer structural changes during updates
 
@@ -45,11 +103,26 @@ Changes become visible at the stage barrier, after that stage's Systems, not
 immediately after the calling System. Later Systems in the same stage can
 still see an entity queued for removal.
 
-```rust,ignore
-commands.spawn((Projectile, transform, visual, velocity))?;
-commands.insert(player, LinearVelocity2d::new(Vec2::new(2.0, 0.0))?)?;
-commands.remove::<LinearVelocity2d>(other)?;
-commands.despawn(expired)?;
+This helper assumes approved projectiles and three distinct live handles.
+Call it from a System after finding the targets.
+
+```rust,no_run
+use sim_logic::prelude::*;
+
+#[derive(Component)]
+struct Projectile;
+
+fn queue_changes(
+    commands: &mut Commands, player: LogicEntity, other: LogicEntity, expired: LogicEntity,
+) -> LogicResult {
+    let visual = CircleVisual::new(0.2, Color::WHITE)?;
+    let velocity = LinearVelocity2d::new(Vec2::new(5.0, 0.0))?;
+    commands.spawn((Projectile, visual, velocity))?;
+    commands.insert(player, LinearVelocity2d::new(Vec2::new(2.0, 0.0))?)?;
+    commands.remove::<LinearVelocity2d>(other)?;
+    commands.despawn(expired)?;
+    Ok(())
+}
 ```
 
 For identical `Copy` bundles, `commands.spawn_copies(bundle, count)` stores one
@@ -61,6 +134,15 @@ Conflicts, invalid handles, unapproved components and budget overruns reject
 the structural batch. Direct component and resource writes already performed
 by Systems are **not** rolled back. Do not treat a failed stage as a transaction
 over all application state.
+
+After a command limit or reservation error, later enqueues return
+`CommandEnqueueError::StageAlreadyFailed`. The batch retains its first cause.
+If a System aborts before validation, `SystemRunFailure::first_command_error()`
+identifies that original rejection and `reason()` describes the System error.
+Entity limits apply to the final structural count. If a spawn precedes a
+despawn, peak storage can exceed that count during the commit. Frame counters
+describe the active World's stage batches and exclude candidate Startup
+work. Inspect the installed World directly to count its entities.
 
 ## Temporarily disable an entity
 
@@ -94,7 +176,9 @@ come from explicit factory captures, not hidden reads of live application state.
 Resource writes are ordinary immediate System writes. Borrow conflicts and
 missing required resources are diagnosed rather than silently creating values.
 The [persistent-score example](../../examples/persistent_score/game.rs) shows
-the complete application-resource setup and replacement path.
+the complete application-resource setup and replacement path. The shorter
+[two Worlds lesson](../Getting-Started.md#move-a-score-between-two-worlds)
+scopes each System that needs local data to its owning World.
 
 ## Receive commands from another thread
 
@@ -149,8 +233,8 @@ passthrough or transparent rendering.
 
 ## Send short-lived typed events
 
-Register a `Copy` event type before startup. `EventWriter<T>` sends events and
-`EventReader<T>` iterates the stage's events. Later Systems in that same stage
+Use a `Copy` event type. Registering a System declares its event channels.
+`EventWriter<T>` sends events and `EventReader<T>` iterates the stage's events. Later Systems in that same stage
 can observe earlier sends; this is not an asynchronous message queue. Register
 the producer before the consumer.
 
@@ -161,7 +245,7 @@ conflicting reader and writer borrows. Ignoring a failed send does not turn it
 into success: event-budget failure still fails the stage.
 
 For data needed on a later frame, store it in an explicit bounded resource.
-See [coin pickup](../../examples/coin_pickup/game.rs) for event-driven score
+See [Coin Pickup](../examples/Coin-Pickup.md) for event-driven score
 updates and the [runtime guide](Runtime.md) for input-edge lifetimes.
 
 ## Keep error types useful

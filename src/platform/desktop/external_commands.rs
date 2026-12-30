@@ -11,6 +11,7 @@ pub(super) struct Wake;
 struct State {
     proxy: Option<EventLoopProxy<Wake>>,
     pending: Option<OverlayInteraction>,
+    claimed: bool,
     closed: bool,
 }
 
@@ -40,7 +41,7 @@ pub enum DesktopCommandSendError {
     Full,
     /// The short mailbox lock is in use. Retry later; the caller never waits for it.
     Busy,
-    /// The host exited or the mailbox failed; this sender cannot restart a host.
+    /// Startup failed, the host exited or the mailbox failed. This sender is single-use.
     Closed,
 }
 impl std::fmt::Display for DesktopCommandSendError {
@@ -50,7 +51,25 @@ impl std::fmt::Display for DesktopCommandSendError {
 }
 impl std::error::Error for DesktopCommandSendError {}
 
+/// Acquired before any fallible startup step. A failed second run on a
+/// cloned config must never close the first host's mailbox.
+pub(super) struct Startup(DesktopCommandSender);
+impl Drop for Startup {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
 impl DesktopCommandSender {
+    pub(super) fn claim(&self) -> Result<Startup, DesktopCommandSendError> {
+        let mut state = self.0.lock().map_err(|_| DesktopCommandSendError::Closed)?;
+        if state.claimed || state.closed || state.proxy.is_some() {
+            return Err(DesktopCommandSendError::Closed);
+        }
+        state.claimed = true;
+        Ok(Startup(self.clone()))
+    }
+
     /// Queues one idempotent interaction request and wakes the native loop even
     /// when frames are paused/occluded. Requires registered WindowControls and
     /// an overlay configuration. Consumed at an event-loop boundary, never in a
@@ -116,6 +135,25 @@ impl DesktopCommandSender {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloned_config_cannot_take_over_a_starting_mailbox() {
+        let sender = DesktopCommandSender::default();
+        let guard = sender.claim().unwrap();
+        assert!(matches!(
+            sender.clone().claim(),
+            Err(DesktopCommandSendError::Closed)
+        ));
+        assert_eq!(
+            sender.request_overlay_interaction(OverlayInteraction::Menu),
+            Err(DesktopCommandSendError::NotRunning)
+        );
+        drop(guard);
+        assert_eq!(
+            sender.request_overlay_interaction(OverlayInteraction::Menu),
+            Err(DesktopCommandSendError::Closed)
+        );
+    }
 
     #[test]
     fn sender_never_waits_on_a_busy_mailbox_and_close_is_terminal() {

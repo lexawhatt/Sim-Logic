@@ -27,7 +27,7 @@ fn shared_piano_renders_both_views_without_restarting_music() -> LogicResult {
     let (app, initial) = piano::build_application(control, View::TwoD)?;
     let mut runner = app.build_headless(initial)?;
     let viewport = LogicalViewport::new(1440.0, 900.0)?;
-    advance(
+    let _ = advance(
         &mut runner,
         &[InputEvent::key(
             PhysicalKeyCode::Space,
@@ -46,7 +46,7 @@ fn shared_piano_renders_both_views_without_restarting_music() -> LogicResult {
         .snapshot();
     assert!(before.playing);
     assert!(runner.extracted_frame().ok_or("frame")?.three_d().is_none());
-    advance(
+    let _ = advance(
         &mut runner,
         &[InputEvent::key(
             PhysicalKeyCode::Enter,
@@ -76,7 +76,7 @@ fn shared_piano_renders_both_views_without_restarting_music() -> LogicResult {
     assert!(frame.resolved_cuboids().len() >= 36);
     assert_eq!(runner.image_asset_count(), 66);
     for (width, height) in [(960.0, 540.0), (600.0, 1000.0), (1.0, 1.0)] {
-        advance(&mut runner, &[], LogicalViewport::new(width, height)?)?;
+        let _ = advance(&mut runner, &[], LogicalViewport::new(width, height)?)?;
     }
     let exit = advance(
         &mut runner,
@@ -96,7 +96,7 @@ fn backgrounds_precede_score_keys_and_labels_regardless_of_entity_ids() -> Logic
     control.use_offline(stream);
     let (app, initial) = piano::build_application(control, View::TwoD)?;
     let mut runner = app.build_headless(initial)?;
-    advance(&mut runner, &[], LogicalViewport::new(1440.0, 900.0)?)?;
+    let _ = advance(&mut runner, &[], LogicalViewport::new(1440.0, 900.0)?)?;
     let frame = runner.extracted_frame().ok_or("frame")?;
     let panels: Vec<_> = frame
         .resolved_screen_rectangles()
@@ -127,7 +127,7 @@ fn live_note_depresses_and_restores_the_matching_geometric_key() -> LogicResult 
     let (app, initial) = piano::build_application(control, View::ThreeD)?;
     let mut runner = app.build_headless(initial)?;
     let viewport = LogicalViewport::new(1440.0, 900.0)?;
-    advance(&mut runner, &[], viewport)?;
+    let _ = advance(&mut runner, &[], viewport)?;
     let rest = piano::model3d::parts()?
         .into_iter()
         .find(|(part, _)| part.pitch == Some(48))
@@ -141,7 +141,7 @@ fn live_note_depresses_and_restores_the_matching_geometric_key() -> LogicResult 
         .find(|cuboid| cuboid.visual() == rest)
         .ok_or("C3 record")?
         .source();
-    advance(
+    let _ = advance(
         &mut runner,
         &[InputEvent::key(PhysicalKeyCode::KeyA, ButtonState::Pressed)],
         viewport,
@@ -159,7 +159,7 @@ fn live_note_depresses_and_restores_the_matching_geometric_key() -> LogicResult 
             < 0.0001
     );
     assert_ne!(pressed.color(), rest.color());
-    advance(
+    let _ = advance(
         &mut runner,
         &[InputEvent::key(
             PhysicalKeyCode::KeyA,

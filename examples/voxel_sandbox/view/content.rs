@@ -188,14 +188,15 @@ impl HudCache {
         };
         self.debug_lines = [
             format!(
-                "TWIN FIELDS / {} / {:?} / {} / Engine 0.4.2",
+                "TWIN FIELDS / {} / {:?} / {} / Sim;Logic {}",
                 local.region.name(),
                 local.phase,
                 if session.game.creative {
                     "creative"
                 } else {
                     "finite inventory"
-                }
+                },
+                env!("CARGO_PKG_VERSION")
             ),
             format!(
                 "XYZ: {x:.3} / {y:.3} / {z:.3}  / grounded: {} / flying: {}",

@@ -26,7 +26,7 @@ for entry in entries:
     relative = path.relative_to(prefix)
     if not entry.isfile():
         raise SystemExit(f"Unexpected non-file archive entry: {entry.name}")
-    if any(part in {"Workflow", "TargetProdDocs", ".idea", ".git", "target", "__pycache__"}
+    if any(part in {"Workflow", "AGENTS.md", "TargetProdDocs", ".idea", ".git", ".github", "target", "__pycache__"}
            for part in relative.parts):
         raise SystemExit(f"Private/generated path in package: {relative}")
     if relative.name.startswith("voxel-sandbox") and ".save" in relative.name:
@@ -34,10 +34,20 @@ for entry in entries:
     names.add(str(relative))
 
 required = {
+    "examples/first_light.rs", "examples/first_tick.rs", "examples/README.md",
+    "examples/assets/brand/sim-logic.svg", "examples/assets/brand/favicon.svg",
+    "examples/two_worlds.rs", "scripts/check-core.sh", "scripts/check-performance.sh",
     "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE",
     "src/lib.rs", "tests/assets/text/DejaVuSans.ttf", "tests/assets/text/LICENSE-DejaVu.txt",
     "src/rendering/easter_eggs/assets/ferris.png", "src/rendering/easter_eggs/assets/README.md",
 }
+for game in ("rift_surge", "breakshift", "orbit_atlas", "borderlines"):
+    guide = game.replace("_", "-").title()
+    required.update({
+        f"examples/{game}/main.rs", f"examples/{game}/sounds.rs",
+        f"examples/assets/gallery/{game}.png", "examples/shared/feedback.rs",
+        f"DOCUMENTATION/examples/{guide}.md", f"tests/{game}.rs",
+    })
 if missing := required - names:
     raise SystemExit(f"Missing package files: {sorted(missing)}")
 print(f"Package contents: {len(names)} files, {archive.stat().st_size} compressed bytes; "

@@ -37,7 +37,7 @@ fn real_input_moves_turns_fires_and_restart_resets_without_rebuilding_the_screen
             .resolved_screen_rectangles()
             .is_empty()
     );
-    advance(
+    let _ = advance(
         &mut runner,
         FIXED_STEP * 2,
         &[
@@ -78,7 +78,7 @@ fn real_input_moves_turns_fires_and_restart_resets_without_rebuilding_the_screen
         .find(|rectangle| rectangle.draw_order_depth() == 0.0)
         .ok_or("canvas")?;
     assert_eq!(background.size(), LogicalScreenVector::new(1280.0, 720.0));
-    advance(&mut runner, FIXED_STEP * 2, &[], 1280.0, 720.0)?;
+    let _ = advance(&mut runner, FIXED_STEP * 2, &[], 1280.0, 720.0)?;
     assert_eq!(
         runner.resource::<GameState>().ok_or("game")?.player.ammo,
         60
@@ -101,7 +101,7 @@ fn real_input_moves_turns_fires_and_restart_resets_without_rebuilding_the_screen
 fn quick_click_retains_until_tick_but_catch_up_does_not_replay_shot() -> LogicResult {
     let (application, initial) = game_example::build_application()?;
     let mut runner = application.build_headless(initial)?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -122,7 +122,7 @@ fn quick_click_retains_until_tick_but_catch_up_does_not_replay_shot() -> LogicRe
         59
     );
     for _ in 0..8 {
-        advance(&mut runner, FIXED_STEP * 8, &[], 800.0, 600.0)?;
+        let _ = advance(&mut runner, FIXED_STEP * 8, &[], 800.0, 600.0)?;
     }
     assert_eq!(
         runner.resource::<GameState>().ok_or("game")?.player.ammo,
@@ -171,7 +171,7 @@ fn resized_and_small_viewports_keep_finite_bounded_geometry_and_reuse_entities()
 fn reset_waits_for_fixed_delivery_discards_quick_shots_and_does_not_repeat() -> LogicResult {
     let (application, initial) = game_example::build_application()?;
     let mut runner = application.build_headless(initial)?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -183,14 +183,14 @@ fn reset_waits_for_fixed_delivery_discards_quick_shots_and_does_not_repeat() -> 
         720.0,
     )?;
     assert_eq!(runner.resource::<GameState>().ok_or("game")?.ticks, 0);
-    advance(&mut runner, FIXED_STEP * 8, &[], 1280.0, 720.0)?;
+    let _ = advance(&mut runner, FIXED_STEP * 8, &[], 1280.0, 720.0)?;
     let state = runner.resource::<GameState>().ok_or("game")?;
     assert_eq!(state.ticks, 7, "one reset, then seven later catch-up ticks");
     assert_eq!(
         state.player.ammo, 60,
         "the pre-reset quick click was consumed"
     );
-    advance(
+    let _ = advance(
         &mut runner,
         FIXED_STEP,
         &[InputEvent::key(
@@ -201,7 +201,7 @@ fn reset_waits_for_fixed_delivery_discards_quick_shots_and_does_not_repeat() -> 
         720.0,
     )?;
     assert_eq!(runner.resource::<GameState>().ok_or("game")?.ticks, 8);
-    advance(
+    let _ = advance(
         &mut runner,
         FIXED_STEP * 8,
         &[

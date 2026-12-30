@@ -1,4 +1,4 @@
-//! Bounded in-game Engine 0.4 smoke drive. No user saves or synthetic OS input.
+//! Bounded in-game Twin Fields smoke drive. No user saves or synthetic OS input.
 
 use super::{
     app::{Action, Routes, Session},
@@ -44,7 +44,7 @@ fn step(
         settings.studies = true;
     }
     if drive.frame > 400 {
-        return Err("Engine 0.4 drive exceeded its bounded loading allowance".into());
+        return Err("Twin Fields drive exceeded its bounded loading allowance".into());
     }
     if local.phase != Phase::Ready {
         return Ok(());
@@ -148,7 +148,7 @@ fn break_one(session: &mut Session) -> LogicResult {
     }
     session.game.player = original;
     if !edited {
-        return Err("Engine 0.4 terrain edit probe found no legal block".into());
+        return Err("Twin Fields terrain edit probe found no legal block".into());
     }
     session.edits = session.edits.saturating_add(1);
     Ok(())
@@ -161,7 +161,7 @@ pub fn verify(report: &DesktopRunReport) -> LogicResult {
         || report.skipped_frames() != 0
     {
         return Err(format!(
-            "Engine 0.4 drive incomplete: {} presents, {} skips, {} transitions, {:?}",
+            "Twin Fields drive incomplete: {} presents, {} skips, {} transitions, {:?}",
             report.drawn_frames(),
             report.skipped_frames(),
             report.committed_transitions(),
@@ -171,10 +171,10 @@ pub fn verify(report: &DesktopRunReport) -> LogicResult {
     }
     let updates = report.three_d_updates();
     if updates.mesh_updates == 0 || updates.texture_updates < 6 {
-        return Err(format!("Engine 0.4 update paths not exercised: {updates:?}").into());
+        return Err(format!("Twin Fields update paths not exercised: {updates:?}").into());
     }
     println!(
-        "Engine 0.4 drive PASS: {} presents, updates={updates:?}",
+        "Twin Fields drive PASS: {} presents, updates={updates:?}",
         report.drawn_frames()
     );
     let timings = report.gpu_timings();

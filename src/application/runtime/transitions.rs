@@ -2,13 +2,12 @@
 
 use crate::{
     headless::HeadlessRunner,
-    identity::{IntentKind, TransitionIntentToken},
+    identity::IntentKind,
     input::Action,
-    transition::{TransitionArbitration, TransitionRequest, arbitrate},
+    transition::{LastTransition, TransitionArbitration, TransitionRequest},
 };
 
 use super::{
-    barriers::discard_command_queue,
     lifecycle::factory_exists,
     rendering::snap_runtime_interpolation,
     reports::{
@@ -23,9 +22,27 @@ impl<A: Action> HeadlessRunner<A> {
         stopped_fixed: bool,
         report: &mut LogicFrameReport,
     ) {
+        let source = self.active.generation;
+        self.resolve_transition_batch(requests, stopped_fixed, report);
+        if let Some(last) = LastTransition::completed(self.frame_index, source, &report.transition)
+        {
+            self.active.world.insert_resource(last);
+        }
+    }
+
+    fn resolve_transition_batch(
+        &mut self,
+        requests: Vec<TransitionRequest>,
+        stopped_fixed: bool,
+        report: &mut LogicFrameReport,
+    ) {
         let validation = self.validate_transition_requests(&requests, stopped_fixed);
-        let tokens: Vec<_> = requests.iter().map(|request| request.intent()).collect();
-        self.consume_tokens(&tokens);
+        // Fixed delivery retires as a whole after arbitration. Frame delivery
+        // must only retire the current occurrences, even in a mixed batch.
+        if !stopped_fixed {
+            self.input
+                .consume_frame_tokens(requests.iter().map(|request| request.intent()));
+        }
 
         if let Err(failure) = validation {
             report.transition = FrameTransition::Invalid(failure);
@@ -33,7 +50,7 @@ impl<A: Action> HeadlessRunner<A> {
             return;
         }
 
-        match arbitrate(&requests) {
+        match self.transition_scratch.arbitrate(&requests) {
             TransitionArbitration::None => {}
             TransitionArbitration::Rejected(rejection) => {
                 report.transition = FrameTransition::Rejected(rejection);
@@ -127,21 +144,5 @@ impl<A: Action> HeadlessRunner<A> {
             }
         }
         Ok(())
-    }
-
-    pub(super) fn consume_tokens(&mut self, tokens: &[TransitionIntentToken]) {
-        for token in tokens {
-            if token.kind() == IntentKind::Input {
-                self.input.consume_token_occurrence(*token);
-            }
-        }
-    }
-
-    pub(super) fn consume_failed_stage_tokens(&mut self) -> bool {
-        let Some(tokens) = discard_command_queue(&mut self.active.world) else {
-            return false;
-        };
-        self.consume_tokens(&tokens);
-        true
     }
 }

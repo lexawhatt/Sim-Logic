@@ -32,9 +32,6 @@ pub(super) struct SameStageValue(pub(super) u8);
 pub(super) struct NextWorld(pub(super) crate::identity::WorldFactoryId);
 
 #[derive(Resource)]
-pub(super) struct MissingFixedResource;
-
-#[derive(Resource)]
 pub(super) struct ResourceOnlyComponent;
 
 #[derive(Resource, Default)]
@@ -272,8 +269,6 @@ pub(super) fn request_next_world(
         assert!(commands.replace_world(edge.intent(), next.0).is_ok());
     }
 }
-
-pub(super) fn require_missing_fixed_resource(_missing: Res<MissingFixedResource>) {}
 
 pub(super) fn fixed_reads_frame_time(_time: FrameTime) {}
 

@@ -433,11 +433,11 @@ fn run_route_order_case(reroute_first: bool) -> Result<&'static str, Box<dyn Err
         Ok(())
     })?;
     if reroute_first {
-        application.add_fixed_system(choose_alternate);
+        application.add_fixed_system_for(source, choose_alternate)?;
         application.add_world_replacement_on_press_system();
     } else {
         application.add_world_replacement_on_press_system();
-        application.add_fixed_system(choose_alternate);
+        application.add_fixed_system_for(source, choose_alternate)?;
     }
     let mut runner = application.build_headless(source)?;
 
@@ -453,6 +453,10 @@ fn run_route_order_case(reroute_first: bool) -> Result<&'static str, Box<dyn Err
         report.transition(),
         FrameTransition::Committed { .. }
     ));
+    let next = advance(&mut runner, FIXED_STEP, &[])?;
+    assert!(next.failure().is_none());
+    assert!(matches!(next.transition(), FrameTransition::None));
+    assert_eq!(next.fixed_ticks_attempted(), 1);
     Ok(match runner.active_world_name() {
         "first-target" => "first-target",
         "alternate-target" => "alternate-target",

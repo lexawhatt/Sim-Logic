@@ -14,8 +14,11 @@ fn cyrillic_page_wraps_and_raster_survives_session_changes() -> LogicResult {
         TextSettings::new(20.0)?.with_direction(TextDirection::Ltr),
     )?;
     let mut session = font.shaping_session()?;
-    let width = session.shape_line("Привет ")?.advance() + 0.1;
-    let lines = layout_surface_text(&mut session, "Привет мир", width)?;
+    // Six Cyrillic letters followed by a space span 13 UTF-8 bytes.
+    let first = "\u{0410}\u{0411}\u{0412}\u{0430}\u{0431}\u{0432} ";
+    let page = format!("{first}\u{0413}\u{0414}\u{0415}");
+    let width = session.shape_line(first)?.advance() + 0.1;
+    let lines = layout_surface_text(&mut session, &page, width)?;
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].source(), 0..13);
     assert_eq!(lines[1].source(), 13..19);
@@ -26,7 +29,7 @@ fn cyrillic_page_wraps_and_raster_survives_session_changes() -> LogicResult {
     let raster = font.rasterize_glyph(glyph, 1.0)?;
     assert!(!raster.coverage().is_empty());
     session.clear_scratch();
-    assert_eq!(lines[0].shaped().text(), "Привет ");
+    assert_eq!(lines[0].shaped().text(), first);
     assert!(matches!(
         layout_surface_text(&mut session, "longword", 1.0),
         Err(SurfaceTextError::WordTooWide)
@@ -47,7 +50,7 @@ fn pen_carets_preserve_cluster_errors_and_document_offsets() -> LogicResult {
         TextSettings::new(32.0)?.with_direction(TextDirection::Ltr),
     )?;
     let mut session = font.shaping_session()?;
-    let lines = layout_surface_text(&mut session, "Я\nq\u{301}X\noffice\nAV\n", 1000.0)?;
+    let lines = layout_surface_text(&mut session, "\u{042F}\nq\u{301}X\noffice\nAV\n", 1000.0)?;
     let marks = &lines[1];
     assert_eq!(marks.source(), 3..7);
     let shaped = marks.shaped();

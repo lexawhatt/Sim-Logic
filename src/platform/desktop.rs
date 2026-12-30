@@ -181,7 +181,8 @@ impl DesktopConfig {
         self.overlay.as_ref()
     }
     /// Enables a one-slot external interaction mailbox and returns its sender.
-    /// Calls before run return NotRunning; after exit they return Closed.
+    /// Calls before attachment return NotRunning. Failed startup and exit
+    /// both close the sender permanently, including errors before attachment.
     /// Cloning this config shares the same single-use channel, not a second host.
     pub fn command_sender(&mut self) -> DesktopCommandSender {
         self.external_commands
@@ -566,7 +567,12 @@ impl DesktopRunReport {
 #[derive(Debug)]
 pub enum DesktopRunError {
     /// The application rejected preparation before any view was submitted.
-    WorldPass(Box<dyn Error>),
+    WorldPass {
+        /// Construction failure or error returned by the application callback.
+        error: Box<dyn Error>,
+        /// Logical frame already completed before preparing the World pass.
+        logic_frame: Box<LogicFrameReport>,
+    },
     /// Required overlay capability or explicit output failed; no ordinary-window fallback.
     Overlay(OverlayFailure),
     /// External control channel could not be attached to this host.
@@ -665,7 +671,11 @@ pub enum DesktopRunError {
 impl fmt::Display for DesktopRunError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::WorldPass(error) => write!(formatter, "World pass preparation failed: {error}"),
+            Self::WorldPass { error, logic_frame } => write!(
+                formatter,
+                "World pass preparation failed for frame {}: {error}",
+                logic_frame.frame_index()
+            ),
             Self::Overlay(error) => write!(formatter, "{error}"),
             Self::ExternalCommands(error) => write!(formatter, "{error}"),
             Self::LayeredConfiguration(error) => {
@@ -728,7 +738,7 @@ impl fmt::Display for DesktopRunError {
 impl Error for DesktopRunError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::WorldPass(error) => Some(error.as_ref()),
+            Self::WorldPass { error, .. } => Some(error.as_ref()),
             Self::Overlay(error) => Some(error),
             Self::ExternalCommands(error) => Some(error),
             Self::LayeredConfiguration(error) => Some(error),
@@ -772,9 +782,15 @@ pub(crate) fn run_with_pass<A: Action>(
     config: DesktopConfig,
     prepare: Option<world_pass::Prepare<A>>,
 ) -> Result<DesktopRunReport, DesktopRunError> {
+    let _mailbox = config
+        .external_commands
+        .as_ref()
+        .map(DesktopCommandSender::claim)
+        .transpose()
+        .map_err(DesktopRunError::ExternalCommands)?;
     let input_event_limit = application.config.input_event_limit();
-    let frame_budget = frame_budget(application.config.render().frame_limits());
-    let three_d_limits = application.config.render().three_d();
+    let frame_budget = frame_budget(application.config.render_limits().frame_limits());
+    let three_d_limits = application.config.render_limits().three_d();
     let runner = application
         .build_headless(initial)
         .map_err(DesktopRunError::Runner)?;
@@ -1365,14 +1381,21 @@ impl<A: Action> DesktopHost<A> {
             return;
         };
         if let Some(prepare) = &mut self.prepare {
-            let mut pass = match WorldPass::new(extracted, viewport) {
+            let mut pass = match WorldPass::new(extracted, viewport, self.images.pass.take()) {
                 Ok(pass) => pass,
                 Err(error) => {
-                    self.stop(event_loop, DesktopRunError::WorldPass(Box::new(error)));
+                    self.stop(
+                        event_loop,
+                        DesktopRunError::WorldPass {
+                            error: Box::new(error),
+                            logic_frame: Box::new(report),
+                        },
+                    );
                     return;
                 }
             };
             let snapshot = DesktopSnapshot {
+                frame_index: report.frame_index(),
                 runner: &self.runner,
                 frame: extracted,
                 viewport,
@@ -1380,7 +1403,13 @@ impl<A: Action> DesktopHost<A> {
                 scale_factor: renderer.scale_factor(),
             };
             if let Err(error) = prepare(snapshot, &mut pass) {
-                self.stop(event_loop, DesktopRunError::WorldPass(error));
+                self.stop(
+                    event_loop,
+                    DesktopRunError::WorldPass {
+                        error,
+                        logic_frame: Box::new(report),
+                    },
+                );
                 return;
             }
             self.images.pass = Some(pass);
@@ -1401,10 +1430,7 @@ impl<A: Action> DesktopHost<A> {
         self.three_d
             .begin_world(renderer, extracted.world_generation());
         if extracted.three_d().is_none() {
-            // A World with no active 3D view must not keep a retired World's
-            // chunk revisions alive through renderer caches.
-            renderer.clear_frame_cache();
-            self.three_d.clear();
+            self.three_d.retire_view(renderer);
         }
         let mut layered_rejection = None;
         let presentation = if let Some(snapshot) = extracted.three_d() {
@@ -1424,20 +1450,19 @@ impl<A: Action> DesktopHost<A> {
                         DesktopThreeDError::MissingLayeredFeedback,
                     ));
                 }
-                let color_bytes = if let Some(settings) = settings {
-                    snapshot
-                        .validate_layered(self.three_d_limits.layered_limits())
-                        .map_err(DesktopThreeDError::LayeredRejected)?;
-                    let viewport = renderer
-                        .logical_viewport()
-                        .map_err(DesktopThreeDError::Viewport)?;
-                    let dimensions = settings
-                        .resolve(renderer.size(), viewport)
-                        .map_err(DesktopThreeDError::LayeredRejected)?
-                        .ok_or(DesktopThreeDError::InvalidTargetLayout)?;
-                    three_d::color_target_bytes_at(renderer, dimensions.detail)?
+                // Resolve CPU-detectable layer refusals before charging the
+                // frame for a color target that ContinueUi would omit.
+                let layered_plan = if settings.is_some() {
+                    Some(
+                        self.three_d
+                            .plan_layered(renderer, snapshot, self.three_d_limits)?,
+                    )
                 } else {
-                    three_d::color_target_bytes(renderer)?
+                    None
+                };
+                let color_bytes = match &layered_plan {
+                    Some(plan) => plan.color_bytes,
+                    None => three_d::color_target_bytes(renderer)?,
                 };
                 self.images.preflight_three_d(
                     extracted,
@@ -1445,11 +1470,10 @@ impl<A: Action> DesktopHost<A> {
                     self.frame_budget,
                     color_bytes,
                 )?;
-                if settings.is_some() {
+                if let Some(plan) = layered_plan {
                     let layered = self.three_d.prepare_layered(
                         renderer,
-                        snapshot,
-                        self.three_d_limits,
+                        plan,
                         DesktopLayeredProvenance {
                             frame_index: report.frame_index(),
                             world: active_generation,
@@ -1588,7 +1612,12 @@ impl<A: Action> DesktopHost<A> {
         };
         match presentation {
             Ok(render_report) => {
-                let work = self.images.world_report();
+                let work = WorldPassReport {
+                    frame_index: Some(report.frame_index()),
+                    generation: Some(active_generation),
+                    presented: render_report.status() == RenderStatus::Drawn,
+                    ..self.images.world_report()
+                };
                 self.report.world_pass = work;
                 self.report.image_uploads = self
                     .report
@@ -2384,6 +2413,33 @@ mod tests {
         assert!(report.gpu_timings().statistics().is_none());
         assert!(report.last_three_d_updates().is_none());
         assert_eq!(report.three_d_updates(), DesktopThreeDUpdates::default());
+    }
+
+    #[test]
+    fn rejected_startup_closes_sender_before_creating_an_event_loop() -> crate::LogicResult {
+        let mut app = Application::<u8>::new(AppConfig::default())?;
+        let camera = ActiveCamera2d::centered(1.0)?;
+        let world = app.register_world("missing controls", move |world| {
+            world.spawn(camera)?;
+            Ok(())
+        })?;
+        let mut config = DesktopConfig::default();
+        let sender = config.command_sender();
+        assert_eq!(
+            sender.request_overlay_interaction(OverlayInteraction::Menu),
+            Err(DesktopCommandSendError::NotRunning)
+        );
+        assert!(matches!(
+            app.run_desktop(world, config),
+            Err(DesktopRunError::Overlay(
+                OverlayFailure::MissingWindowControls
+            ))
+        ));
+        assert_eq!(
+            sender.request_overlay_interaction(OverlayInteraction::Menu),
+            Err(DesktopCommandSendError::Closed)
+        );
+        Ok(())
     }
 
     #[test]

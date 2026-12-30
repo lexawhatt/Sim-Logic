@@ -12,7 +12,7 @@ use crate::{
     headless::HeadlessRunner,
     identity::{ApplicationId, WorldFactoryId, WorldGeneration, WorldIdentityState},
     input::{Action, FixedInputState, FrameInputState, InputState},
-    system::{Stage, StageFactories, SystemSetupError},
+    system::{SequentialStage, Stage},
     time::{FixedTimeState, FrameTimeState, TimeState},
     visual::WorldBackground,
     world::WorldBuilder,
@@ -33,21 +33,20 @@ impl<A: Action> HeadlessRunner<A> {
         if !factory_exists(application.application, &application.factories, initial) {
             return Err(RunnerBuildError::InvalidInitialFactory);
         }
-        if let Some(system) = application.startup.first_application_resource_system() {
+        if let Some(error) = application.system_setup_error {
             return Err(RunnerBuildError::InitialWorld(
-                CandidateFailure::SystemSetup(SystemSetupError::StartupApplicationResourceAccess {
-                    system,
-                }),
+                CandidateFailure::SystemSetup(error),
             ));
         }
-        if let Some((resource, stage, system)) = application
+        if let Some((resource, location)) = application
             .application_resources
             .first_missing_requirement()
         {
             return Err(RunnerBuildError::MissingApplicationResource {
                 resource,
-                stage,
-                system,
+                stage: location.stage,
+                system: location.system,
+                location,
             });
         }
 
@@ -67,16 +66,6 @@ impl<A: Action> HeadlessRunner<A> {
         let placeholder_approved = ComponentRegistry::default()
             .install(&mut placeholder_world)
             .map_err(|error| RunnerBuildError::InitialWorld(CandidateFailure::Components(error)))?;
-        let placeholder_fixed = StageFactories::default()
-            .instantiate(&mut placeholder_world, Stage::FixedUpdate)
-            .map_err(|error| {
-                RunnerBuildError::InitialWorld(CandidateFailure::SystemSetup(error))
-            })?;
-        let placeholder_frame = StageFactories::default()
-            .instantiate(&mut placeholder_world, Stage::FrameUpdate)
-            .map_err(|error| {
-                RunnerBuildError::InitialWorld(CandidateFailure::SystemSetup(error))
-            })?;
         let placeholder_extraction_queries = ExtractionQueries::new(&mut placeholder_world);
         let placeholder_interpolation_queries = InterpolationQueries::new(&mut placeholder_world);
         let mut runner = Self {
@@ -98,17 +87,16 @@ impl<A: Action> HeadlessRunner<A> {
                 world: placeholder_world,
                 approved: placeholder_approved,
                 managed_entities: 0,
-                previous_translations: Vec::new(),
-                previous_camera_centers: Vec::new(),
                 interpolation_queries: placeholder_interpolation_queries,
                 extraction_queries: placeholder_extraction_queries,
-                fixed: placeholder_fixed,
-                frame: placeholder_frame,
+                fixed: SequentialStage::default(),
+                frame: SequentialStage::default(),
             },
             input,
             time: TimeState::new(application.config.time()),
             frame_index: 0,
             next_generation: 1,
+            transition_scratch: Default::default(),
             extraction: ExtractionBuffers::new(),
             lifecycle,
             dropped_lifecycle_records: 0,
@@ -142,13 +130,11 @@ impl<A: Action> HeadlessRunner<A> {
         factory_id: WorldFactoryId,
     ) -> Result<RuntimeWorld, CandidateFailure> {
         self.extraction.discard_staged();
-        let factory = self
-            .factories
-            .iter()
-            .find(|factory| factory.id == factory_id)
-            .map(|factory| ArcFactory(factory.factory.clone()))
-            .ok_or(CandidateFailure::InvalidFactory)?;
+        if !factory_exists(self.application, &self.factories, factory_id) {
+            return Err(CandidateFailure::InvalidFactory);
+        }
         let generation = self.reserve_generation()?;
+        let factory = &self.factories[factory_id.slot() as usize];
         let mut world = World::new();
         let approved = self
             .components
@@ -161,9 +147,10 @@ impl<A: Action> HeadlessRunner<A> {
             generation,
             self.config.entity_limit(),
         );
-        (factory.0)(&mut builder).map_err(CandidateFailure::Factory)?;
+        (factory.factory)(&mut builder).map_err(CandidateFailure::Factory)?;
         let (mut world, mut approved, managed_entities) = builder.finish();
 
+        world.insert_resource(crate::transition::LastTransition::empty());
         world.insert_resource(CommandQueue::new(self.config.command_limit()));
         world.insert_resource(DirectIntentIssuer::new(self.application, generation));
         world.insert_resource(WorldIdentityState::new(self.application, generation));
@@ -172,17 +159,22 @@ impl<A: Action> HeadlessRunner<A> {
         }
         self.events.install(&mut world, self.config.event_limit());
 
+        world.insert_resource(crate::input::TextFrameState::default());
+        let world_name = &factory.diagnostic_name;
+        self.startup_factories
+            .check_resources(&world, factory_id, world_name)
+            .map_err(CandidateFailure::SystemSetup)?;
         let mut startup = self
             .startup_factories
-            .instantiate(&mut world, Stage::Startup)
+            .instantiate_for(&mut world, Stage::Startup, Some(factory_id))
             .map_err(CandidateFailure::SystemSetup)?;
         let fixed = self
             .fixed_factories
-            .instantiate(&mut world, Stage::FixedUpdate)
+            .instantiate_for(&mut world, Stage::FixedUpdate, Some(factory_id))
             .map_err(CandidateFailure::SystemSetup)?;
         let frame = self
             .frame_factories
-            .instantiate(&mut world, Stage::FrameUpdate)
+            .instantiate_for(&mut world, Stage::FrameUpdate, Some(factory_id))
             .map_err(CandidateFailure::SystemSetup)?;
         if let Err(error) = run_stage(&mut startup, &mut world) {
             if discard_command_queue(&mut world).is_none() {
@@ -209,10 +201,16 @@ impl<A: Action> HeadlessRunner<A> {
         if !committed.transitions.is_empty() {
             return Err(CandidateFailure::StartupTransition);
         }
+        // Check declared update requirements after Startup without executing
+        // gameplay code or installing live Application Resources on a candidate.
+        for factories in [&self.fixed_factories, &self.frame_factories] {
+            factories
+                .check_resources(&world, factory_id, world_name)
+                .map_err(CandidateFailure::SystemSetup)?;
+        }
         let managed_entities = committed.live_entities;
         snap_interpolation(&mut world);
         world.insert_resource(FrameInputState::<A>::empty());
-        world.insert_resource(crate::input::TextFrameState::default());
         world.insert_resource(FixedInputState::<A>::empty());
         world.insert_resource(FrameTimeState::new(Duration::ZERO, false));
         world.insert_resource(FixedTimeState::initial(self.config.time().fixed_step()));
@@ -225,8 +223,6 @@ impl<A: Action> HeadlessRunner<A> {
             world,
             approved,
             managed_entities,
-            previous_translations: Vec::new(),
-            previous_camera_centers: Vec::new(),
             interpolation_queries,
             extraction_queries,
             fixed,
@@ -235,7 +231,7 @@ impl<A: Action> HeadlessRunner<A> {
         stage_runtime_world(
             &mut runtime_world,
             0.0,
-            self.config.render(),
+            self.config.render_limits(),
             &mut self.extraction,
             &self.images,
             #[cfg(feature = "headless-text")]
@@ -271,8 +267,6 @@ impl<A: Action> HeadlessRunner<A> {
         });
     }
 }
-
-struct ArcFactory(std::sync::Arc<crate::app::WorldFactory>);
 
 pub(super) fn factory_exists(
     application: ApplicationId,

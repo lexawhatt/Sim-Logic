@@ -3,17 +3,65 @@
 User-visible changes to Sim;Logic. This project is pre-1.0; minor releases may
 contain documented breaking changes.
 
-## 0.4.0-dev.1 - Unreleased
+## 0.4.0 - 2026-12-30
+
+This release uses Sim;Engine 0.7.0 from crates.io. Cargo fetches it for
+both the library and the examples. No Engine checkout is required.
 
 - Added ordered fixed input, the last presented camera on mouse edges and
   optional profile replacement with exclusive button capture.
 - Added interpolated World atlas sprites and a desktop preparation callback
   for a presentation camera, extra geometry and up to two filtered 2D views.
   See [World views](DOCUMENTATION/rendering/World-Views.md).
-- This branch requires the sibling Sim-Engine 0.7.0-dev.1 working source.
-  Direct Engine users must resolve that same checkout. Handle new World
-  sprite extraction, desktop image preparation and callback error variants
-  in exhaustive matches.
+
+### Learning Sim;Logic
+
+- Run [First light](examples/first_light.rs) with a keyboard or [First tick](examples/first_tick.rs)
+  without a window. Both listings are checked against the beginner guide.
+- [Explore the projects](examples/README.md). Orbital Crossing now supports a
+  return trip. Sun Court adds a courtyard and keeps the original open room under
+  `--practice`. Firefly Grove tracks nine pickups and supports restart. Motion
+  Vectors adds a measured orbit and manual thrust experiments.
+- Added [four playable games](examples/README.md#playable-games) with illustrated
+  guides and headless tests. Rocket-jump in Rift Surge, dismantle a workshop
+  in first person in Breakshift, fly between stars in Orbit Atlas or claim
+  land against eleven rivals in Borderlines. Enable `audio` for sound effects.
+- Switched the screen text demo and sample labels to English. Font, text
+  composition and cursor tests still exercise multibyte input.
+
+### Runtime changes and migration
+
+- Update your dependency to `sim-logic = "0.4.0"`. A `0.3` requirement stays
+  on the previous minor version. Remove local Engine patches and use the
+  same crates.io source and exact version (`=0.7.0`) for direct Engine imports.
+  Refresh your lockfile and check `cargo tree -i sim-engine`.
+- Handle new World sprite extraction, desktop image preparation and callback
+  error variants in exhaustive matches.
+- Use `add_fixed_system_for` and the matching scoped registration methods for
+  Systems tied to one World. Missing required Resources now reject a candidate
+  before activation. Use `Option<Res<T>>` for optional data and derive
+  `Resource` for World state. Duplicate bundle components return a typed error.
+- Check frame outcomes, transitions and publication. Use
+  `advance_frame_with_snapshot` for a fresh snapshot and `Res<LastTransition>`
+  for the latest attempt inside a System. Frame reports and consuming builders
+  now warn when discarded. Use `AppConfig::update_render_limits` to preserve
+  unrelated limits.
+- Interrupted frame delivery cancels stale pointer gestures. Input cancellation
+  has reserved space during rebinding. Expired intents cannot consume newer
+  presses. `FrameText` is empty in Startup. A poisoned command queue reports
+  `StageAlreadyFailed` on subsequent submissions.
+- A zero time scale pauses fixed delivery. Fractional nanoseconds carry across
+  frames. Continuing after a failed fixed tick no longer replays old motion.
+- `Transform2d` accumulates translation in f64 (24 bytes instead of 16 on
+  x86-64). Rendering and overlap tests still use f32 coordinates. Tangency is
+  symmetric and idle interpolation no longer marks stationary poses changed.
+- Fully clipped HUD items need no GPU passes. `ContinueUi` excludes a rejected
+  layer before checking the remaining frame budget. Match
+  `DesktopRunError::WorldPass { error, logic_frame }` using named fields.
+  Account for frame provenance on `DesktopSnapshot` and `WorldPassReport`.
+  Include `location` or `..` when matching scoped System diagnostics, including
+  `RunnerBuildError::MissingApplicationResource`. Check exhaustive matches on
+  setup, component, command and transition errors.
 
 ## 0.3.0 - 2026-12-10
 

@@ -212,6 +212,8 @@ impl WorldBuilder {
 
     /// Inserts or replaces one typed World Resource in the isolated candidate.
     ///
+    /// Use `#[derive(Resource)]` to install Bevy's required storage marker.
+    /// Manual implementations missing this marker are rejected before insertion.
     /// Resources with user lifecycle hooks or user-declared required
     /// components are rejected because they can create structural work outside
     /// the managed candidate path.

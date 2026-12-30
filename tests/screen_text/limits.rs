@@ -33,7 +33,7 @@ fn count_utf8_and_shaped_glyph_caps_have_independent_exact_boundaries() -> Logic
         let mut app = application(limits(count, bytes, glyphs))?;
         let font = font(&mut app)?;
         let first = label(font.clone(), "AB", 0.0)?;
-        let second = label(font, "Я", 80.0)?;
+        let second = label(font, "°", 80.0)?;
         assert_eq!(first.glyph_count() + second.glyph_count(), 3);
         let camera = ActiveCamera2d::centered(1.0)?;
         let initial = app.register_world("exact-text-caps", move |world| {

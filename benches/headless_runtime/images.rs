@@ -177,7 +177,7 @@ fn advance(
     if checksum != expected_images + expected_rectangles {
         return Err(io::Error::other("mixed image numeric checksum mismatch").into());
     }
-    black_box(report);
+    let _ = black_box(report);
     Ok(checksum)
 }
 

@@ -64,7 +64,7 @@ fn advance(
             io::Error::other("pointer allocation frame violated its delivery contract").into(),
         );
     }
-    black_box(report);
+    let _ = black_box(report);
     Ok(())
 }
 

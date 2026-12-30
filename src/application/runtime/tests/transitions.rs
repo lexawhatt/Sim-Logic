@@ -584,3 +584,90 @@ fn different_intents_with_different_targets_conflict_at_runtime() -> Result<(), 
     assert_eq!(runner.lifecycle().len(), 1);
     Ok(())
 }
+
+#[test]
+fn stale_frame_intent_in_a_mixed_batch_cannot_spend_retained_input() -> Result<(), Box<dyn Error>> {
+    for fail_system in [false, true] {
+        let mut app = Application::<TestAction>::new(AppConfig::default())?;
+        app.bind_key(PhysicalKeyCode::Enter, TestAction::Enter)?;
+        app.bind_key(PhysicalKeyCode::KeyD, TestAction::MoveRight)?;
+        let camera = camera()?;
+        let world = app.register_world("source", move |world| {
+            world.spawn(camera)?;
+            world.insert_resource(StoredFrameIntent(None))?;
+            Ok(())
+        })?;
+        app.add_fallible_frame_system(
+            move |input: FrameInput<TestAction>,
+                  mut stored: ResMut<StoredFrameIntent>,
+                  mut commands: LogicCommands|
+                  -> Result<(), &'static str> {
+                if let Some(old) = stored.0.take() {
+                    let current = input
+                        .pressed(TestAction::MoveRight)
+                        .next()
+                        .ok_or("missing current input")?;
+                    commands
+                        .replace_world(old, world)
+                        .map_err(|_| "queue old token")?;
+                    commands
+                        .replace_world(current.intent(), world)
+                        .map_err(|_| "queue current token")?;
+                    if fail_system {
+                        return Err("injected failure");
+                    }
+                }
+                stored.0 = input
+                    .pressed(TestAction::Enter)
+                    .next()
+                    .map(|edge| edge.intent());
+                Ok(())
+            },
+        );
+        let deliveries = Arc::new(Mutex::new(Vec::new()));
+        let observed = deliveries.clone();
+        app.add_fixed_system(move |input: FixedInput<TestAction>| {
+            observed
+                .lock()
+                .unwrap()
+                .push(input.edges().map(|edge| edge.action()).collect::<Vec<_>>());
+        });
+        let mut runner = app.build_headless(world)?;
+        let first = [InputEvent::key(
+            PhysicalKeyCode::Enter,
+            ButtonState::Pressed,
+        )];
+        let second = [InputEvent::key(PhysicalKeyCode::KeyD, ButtonState::Pressed)];
+        assert!(
+            matches!(runner.advance_frame(FrameRequest::new(Duration::ZERO, &first, viewport()?)),
+            FrameOutcome::Advanced(ref report) if report.failure().is_none())
+        );
+        let FrameOutcome::Advanced(report) =
+            runner.advance_frame(FrameRequest::new(Duration::ZERO, &second, viewport()?))
+        else {
+            panic!("unexpected rejection")
+        };
+        if fail_system {
+            assert!(matches!(
+                report.failure(),
+                Some(FrameFailure::System { .. })
+            ));
+        } else {
+            assert!(matches!(
+                report.transition(),
+                FrameTransition::Invalid(TransitionRequestFailure::InvalidIntent)
+            ));
+        }
+        for _ in 0..2 {
+            assert!(
+                matches!(runner.advance_frame(FrameRequest::new(Duration::from_millis(17), &[], viewport()?)),
+                FrameOutcome::Advanced(ref report) if report.failure().is_none())
+            );
+        }
+        assert_eq!(
+            *deliveries.lock().unwrap(),
+            [vec![TestAction::Enter], Vec::new()]
+        );
+    }
+    Ok(())
+}

@@ -122,7 +122,7 @@ fn wheel_and_clicks_preserve_interleaving_event_positions_and_distinct_units() -
     let c = point(220.0, 230.0)?;
     let line = ScrollDelta::lines(0.5, 1.25)?;
     let pixels = ScrollDelta::pixels(-7.25, 2.5)?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -160,22 +160,22 @@ fn wheel_and_clicks_preserve_interleaving_event_positions_and_distinct_units() -
 fn wheel_is_frame_only_and_survives_pause_without_fixed_replay() -> LogicResult {
     let mut runner = runner(8)?;
     let wheel = InputEvent::mouse_wheel(ScrollDelta::lines(0.0, 0.125)?);
-    advance(&mut runner, Duration::ZERO, &[wheel, wheel])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[wheel, wheel])?;
     assert_eq!(
         last(&runner)?.scrolls.len(),
         2,
         "identical occurrences do not coalesce"
     );
-    advance(&mut runner, Duration::from_millis(30), &[])?;
+    let _ = advance(&mut runner, Duration::from_millis(30), &[])?;
     assert!(last(&runner)?.scrolls.is_empty());
     assert_eq!(probe(&runner)?.ticks, 3);
     assert_eq!(probe(&runner)?.fixed_edges, 0);
     runner.set_paused(true);
-    advance(&mut runner, Duration::from_millis(30), &[wheel])?;
+    let _ = advance(&mut runner, Duration::from_millis(30), &[wheel])?;
     assert_eq!(last(&runner)?.scrolls.len(), 1);
     assert_eq!(probe(&runner)?.ticks, 3);
     runner.set_paused(false);
-    advance(&mut runner, Duration::from_millis(10), &[])?;
+    let _ = advance(&mut runner, Duration::from_millis(10), &[])?;
     assert!(last(&runner)?.events.is_empty());
     assert_eq!(probe(&runner)?.ticks, 4);
     Ok(())
@@ -185,7 +185,7 @@ fn wheel_is_frame_only_and_survives_pause_without_fixed_replay() -> LogicResult 
 fn unknown_pointer_and_pointer_leave_remain_explicit_in_order() -> LogicResult {
     let mut runner = runner(8)?;
     let wheel = InputEvent::mouse_wheel(ScrollDelta::pixels(2.0, -3.0)?);
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -218,7 +218,7 @@ fn unknown_pointer_and_pointer_leave_remain_explicit_in_order() -> LogicResult {
 fn focus_loss_discards_all_wheel_but_retains_action_cancellation() -> LogicResult {
     let mut runner = runner(8)?;
     let wheel = InputEvent::mouse_wheel(ScrollDelta::lines(0.0, 1.0)?);
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[
@@ -231,7 +231,7 @@ fn focus_loss_discards_all_wheel_but_retains_action_cancellation() -> LogicResul
     assert!(!last(&runner)?.focused);
     assert!(last(&runner)?.scrolls.is_empty());
     assert_eq!(last(&runner)?.events.len(), 2);
-    advance(&mut runner, Duration::ZERO, &[wheel])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[wheel])?;
     assert!(last(&runner)?.focused);
     assert_eq!(last(&runner)?.scrolls.len(), 1);
     Ok(())
@@ -242,7 +242,7 @@ fn wheel_counts_against_physical_budget_and_rejected_batch_does_not_replay() -> 
     let mut runner = runner(2)?;
     let wheel = InputEvent::mouse_wheel(ScrollDelta::lines(0.0, 1.0)?);
     let initial = point(10.0, 20.0)?;
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[InputEvent::pointer_moved(initial), wheel],
@@ -262,7 +262,7 @@ fn wheel_counts_against_physical_budget_and_rejected_batch_does_not_replay() -> 
         ))
     ));
     assert_eq!(probe(&runner)?.frames.len(), 1);
-    advance(&mut runner, Duration::ZERO, &[])?;
+    let _ = advance(&mut runner, Duration::ZERO, &[])?;
     assert_eq!(last(&runner)?.pointer, Some(initial));
     assert!(last(&runner)?.events.is_empty());
     Ok(())
@@ -283,7 +283,7 @@ fn wheel_is_retired_at_world_replacement() -> LogicResult {
         report.transition(),
         FrameTransition::Committed { .. }
     ));
-    advance(&mut runner, Duration::from_millis(10), &[])?;
+    let _ = advance(&mut runner, Duration::from_millis(10), &[])?;
     assert!(last(&runner)?.events.is_empty());
     assert_eq!(probe(&runner)?.fixed_edges, 0);
     Ok(())

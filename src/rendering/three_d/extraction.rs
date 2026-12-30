@@ -27,6 +27,7 @@ pub struct ThreeDRenderLimits {
 
 impl ThreeDRenderLimits {
     /// Enables layered submission with explicit additional pass/attachment caps.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_layered_limits(mut self, limits: super::LayeredRenderLimits3d) -> Self {
         self.layered = limits;
         self
@@ -71,6 +72,7 @@ impl ThreeDRenderLimits {
     /// even when instances share an asset. Triangle limits include both cuboids
     /// and custom meshes. Hidden/disabled meshes consume none of these limits.
     /// Engine's additional finite GPU/upload/scene-memory limits still apply.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_mesh_limits(mut self, max_meshes: usize, max_source_bytes: usize) -> Self {
         self.max_meshes = max_meshes;
         self.max_mesh_source_bytes = max_source_bytes;
@@ -91,6 +93,7 @@ impl ThreeDRenderLimits {
     /// Both are conservatively charged per visible instance, including shared
     /// images. Engine additionally bounds its CPU mip storage, GPU resources and
     /// transient updates; these caps do not claim to measure driver allocations.
+    #[must_use = "this builder returns an updated value"]
     pub const fn with_texture_limits(
         mut self,
         max_source_bytes: usize,

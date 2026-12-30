@@ -10,14 +10,11 @@ use crate::{
 };
 
 use super::{
-    barriers::{StageExecutionFailure, apply_command_queue, run_stage},
-    rendering::{
-        capture_and_begin_fixed_interpolation, restore_previous_camera_centers,
-        restore_previous_translations, snap_runtime_interpolation, stage_runtime_world,
-    },
+    barriers::{StageExecutionFailure, apply_command_queue, discard_command_queue, run_stage},
+    rendering::{snap_runtime_interpolation, stage_runtime_world},
     reports::{
         BeginFrameRejection, FrameFailure, FrameOutcome, FrameRequest, FrameTransition,
-        LogicFrameReport,
+        FrameUpdateStatus, LogicFrameReport,
     },
     snapshots::{
         clear_fixed_snapshot, clear_frame_snapshot, copy_fixed_snapshot, prepare_frame_snapshots,
@@ -25,6 +22,29 @@ use super::{
 };
 
 impl<A: Action> HeadlessRunner<A> {
+    /// Advances one frame and borrows only the snapshot published by this call.
+    ///
+    /// Rejection, exit and failure return `None`, even when an older snapshot
+    /// still exists. A failed replacement can publish a fresh snapshot of the
+    /// original World. Inspect the transition outcome separately.
+    pub fn advance_frame_with_snapshot(
+        &mut self,
+        request: FrameRequest<'_>,
+    ) -> (FrameOutcome, Option<&crate::ExtractedFrame>) {
+        let outcome = self.advance_frame(request);
+        let snapshot = match &outcome {
+            FrameOutcome::Advanced(report)
+                if report.failure().is_none()
+                    && report.extracted_generation() == Some(self.world_generation()) =>
+            {
+                self.extracted_frame()
+                    .filter(|frame| frame.world_generation() == self.world_generation())
+            }
+            _ => None,
+        };
+        (outcome, snapshot)
+    }
+
     /// Advances the same BeginFrame-to-EndFrame lifecycle used by the desktop
     /// adapter, without GPU preparation or presentation.
     pub fn advance_frame(&mut self, request: FrameRequest<'_>) -> FrameOutcome {
@@ -54,7 +74,7 @@ impl<A: Action> HeadlessRunner<A> {
         ) {
             return FrameOutcome::Rejected(BeginFrameRejection::Input(error));
         }
-        if controls.is_some() {
+        if controls.is_some_and(|controls| self.input.needs_binding_acknowledgement(controls)) {
             self.application_resources
                 .with_mut(&mut self.active.world, |settings| {
                     self.input.acknowledge_bindings(settings)
@@ -73,6 +93,7 @@ impl<A: Action> HeadlessRunner<A> {
 
         let mut report = LogicFrameReport {
             frame_index: self.frame_index,
+            frame_update: FrameUpdateStatus::SkippedForFailure,
             timing,
             fixed_ticks_attempted: 0,
             spawned: 0,
@@ -102,123 +123,30 @@ impl<A: Action> HeadlessRunner<A> {
                 }
             };
             report.fixed_ticks_attempted += 1;
-            if self.active.fixed.is_empty() {
-                self.active.previous_translations.clear();
-                self.active.previous_camera_centers.clear();
-            } else if !capture_and_begin_fixed_interpolation(
-                &mut self.active.world,
-                &mut self.active.interpolation_queries,
-                &mut self.active.previous_translations,
-                &mut self.active.previous_camera_centers,
-            ) {
-                self.input.consume_fixed_delivery();
-                self.time.stop_remaining_ticks();
-                report.failure = Some(FrameFailure::RuntimeInvariant);
-                break;
+            if !self.active.fixed.is_empty() {
+                snap_runtime_interpolation(&mut self.active);
             }
             self.active.world.insert_resource(fixed_time);
-            if !copy_fixed_snapshot(&mut self.active.world, &self.input) {
-                restore_previous_translations(
-                    &mut self.active.world,
-                    &self.active.previous_translations,
-                );
-                restore_previous_camera_centers(
-                    &mut self.active.world,
-                    &self.active.previous_camera_centers,
-                );
-                self.input.consume_fixed_delivery();
-                self.time.stop_remaining_ticks();
-                report.failure = Some(FrameFailure::RuntimeInvariant);
-                break;
-            }
-
-            if let Err(error) = run_stage(&mut self.active.fixed, &mut self.active.world) {
-                restore_previous_translations(
-                    &mut self.active.world,
-                    &self.active.previous_translations,
-                );
-                restore_previous_camera_centers(
-                    &mut self.active.world,
-                    &self.active.previous_camera_centers,
-                );
-                let commands_intact = self.consume_failed_stage_tokens();
-                self.input.consume_fixed_delivery();
-                self.time.stop_remaining_ticks();
-                report.failure = Some(if commands_intact {
-                    match error {
-                        StageExecutionFailure::System(error) => FrameFailure::System {
-                            stage: Stage::FixedUpdate,
-                            error,
-                        },
-                        StageExecutionFailure::RuntimeInvariant => FrameFailure::RuntimeInvariant,
-                    }
-                } else {
-                    FrameFailure::RuntimeInvariant
-                });
-                break;
-            }
-
-            let (failed_tokens, committed) = match apply_command_queue(
-                &mut self.active.world,
-                &mut self.active.approved,
-                self.application,
-                self.active.generation,
-                self.active.managed_entities,
-                self.config.entity_limit(),
-            ) {
-                Some(outcome) => outcome,
-                None => {
-                    restore_previous_translations(
-                        &mut self.active.world,
-                        &self.active.previous_translations,
-                    );
-                    restore_previous_camera_centers(
-                        &mut self.active.world,
-                        &self.active.previous_camera_centers,
-                    );
-                    self.input.consume_fixed_delivery();
-                    self.time.stop_remaining_ticks();
-                    report.failure = Some(FrameFailure::RuntimeInvariant);
-                    break;
-                }
+            let committed = if copy_fixed_snapshot(&mut self.active.world, &self.input) {
+                self.run_update_stage(Stage::FixedUpdate, &mut report)
+            } else {
+                Err(FrameFailure::RuntimeInvariant)
             };
             let committed = match committed {
                 Ok(committed) => committed,
                 Err(error) => {
-                    restore_previous_translations(
-                        &mut self.active.world,
-                        &self.active.previous_translations,
-                    );
-                    restore_previous_camera_centers(
-                        &mut self.active.world,
-                        &self.active.previous_camera_centers,
-                    );
-                    self.consume_tokens(&failed_tokens);
+                    // Time and direct writes survive a failed tick. Replaying a
+                    // previous interpolation segment would visibly rewind it.
+                    snap_runtime_interpolation(&mut self.active);
                     self.input.consume_fixed_delivery();
                     self.time.stop_remaining_ticks();
-                    report.failure = Some(match error {
-                        CommandCommitError::Batch(error) => FrameFailure::Commands {
-                            stage: Stage::FixedUpdate,
-                            error,
-                        },
-                        CommandCommitError::RuntimeInvariant => FrameFailure::RuntimeInvariant,
-                    });
+                    report.failure = Some(error);
                     break;
                 }
             };
-            self.active.managed_entities = committed.live_entities;
-            add_committed_counts(&mut report, &committed);
             let pause = committed.pause;
-
             if committed.exit_requested {
-                report.exit_requested = true;
-                report.transitions_suppressed_by_exit = committed.transitions.len();
-                self.input.clear_world_edges();
-                snap_runtime_interpolation(&mut self.active);
-                self.time.clear_accumulator();
-                if !clear_fixed_snapshot::<A>(&mut self.active.world) {
-                    report.failure = Some(FrameFailure::RuntimeInvariant);
-                }
+                report.frame_update = FrameUpdateStatus::SkippedForExit;
                 break;
             }
 
@@ -244,6 +172,7 @@ impl<A: Action> HeadlessRunner<A> {
 
         if report.failure.is_none() && !report.exit_requested {
             if let Some((requests, pause)) = fixed_transition {
+                report.frame_update = FrameUpdateStatus::SkippedForTransition;
                 self.resolve_transition(requests, true, &mut report);
                 // Transition validation must happen while input-backed intent
                 // tokens are still live. Once arbitration is complete, every
@@ -253,6 +182,23 @@ impl<A: Action> HeadlessRunner<A> {
             } else {
                 self.run_frame_update(&request, &mut report, &mut force_zero_extraction_alpha);
             }
+        }
+
+        self.finish_frame(next_frame, report, force_zero_extraction_alpha)
+    }
+
+    // Every accepted frame retires its delivery once, whether it published a
+    // candidate, still needs extraction, failed, or requested exit.
+    fn finish_frame(
+        &mut self,
+        next_frame: u64,
+        mut report: LogicFrameReport,
+        force_zero_extraction_alpha: bool,
+    ) -> FrameOutcome {
+        if report.exit_requested {
+            self.input.clear_world_edges();
+            snap_runtime_interpolation(&mut self.active);
+            self.time.clear_accumulator();
         }
 
         if report.failure.is_none()
@@ -268,7 +214,7 @@ impl<A: Action> HeadlessRunner<A> {
                 Some(alpha) => match stage_runtime_world(
                     &mut self.active,
                     alpha as f32,
-                    self.config.render(),
+                    self.config.render_limits(),
                     &mut self.extraction,
                     &self.images,
                     #[cfg(feature = "headless-text")]
@@ -286,9 +232,16 @@ impl<A: Action> HeadlessRunner<A> {
             }
         }
 
-        self.active
+        if report.frame_update != FrameUpdateStatus::Completed || report.exit_requested {
+            self.input.interrupt_frame_delivery();
+        }
+        if let Some(mut text) = self
+            .active
             .world
-            .insert_resource(crate::input::TextFrameState::default());
+            .get_resource_mut::<crate::input::TextFrameState>()
+        {
+            text.clear();
+        }
         self.input.end_frame();
         if let Some(mut issuer) = self.active.world.get_resource_mut::<DirectIntentIssuer>() {
             issuer.disable();
@@ -321,29 +274,18 @@ impl<A: Action> HeadlessRunner<A> {
     ) {
         let elapsed = request.elapsed();
         let viewport = request.viewport();
-        let focus_lost = request.events().iter().any(|event| {
-            matches!(
-                event,
-                crate::input::InputEvent::FocusLost | crate::input::InputEvent::InteractionChanged
-            )
-        });
-        self.active
-            .world
-            .insert_resource(crate::input::TextFrameState(
-                if focus_lost {
-                    vec![crate::input::TextEvent::Cancel]
-                } else {
-                    request.text().to_vec()
-                },
-                request
-                    .events()
-                    .iter()
-                    .copied()
-                    .filter(|event| {
-                        !focus_lost || !matches!(event, crate::input::InputEvent::Text { .. })
-                    })
-                    .collect(),
-            ));
+        {
+            let Some(mut text) = self
+                .active
+                .world
+                .get_resource_mut::<crate::input::TextFrameState>()
+            else {
+                report.failure = Some(FrameFailure::RuntimeInvariant);
+                return;
+            };
+            self.input
+                .copy_text_snapshot_into(&mut text, request.events(), request.text());
+        }
         if !prepare_frame_snapshots(&mut self.active.world, &self.input) {
             report.failure = Some(FrameFailure::RuntimeInvariant);
             return;
@@ -355,66 +297,77 @@ impl<A: Action> HeadlessRunner<A> {
         self.active
             .world
             .insert_resource(FrameViewportState::new(viewport));
-        let frame_result = run_stage(&mut self.active.frame, &mut self.active.world);
-        self.active
-            .world
-            .insert_resource(crate::input::TextFrameState::default());
-        if let Err(error) = frame_result {
-            let commands_intact = self.consume_failed_stage_tokens();
-            report.failure = Some(if commands_intact {
-                match error {
-                    StageExecutionFailure::System(error) => FrameFailure::System {
-                        stage: Stage::FrameUpdate,
-                        error,
-                    },
-                    StageExecutionFailure::RuntimeInvariant => FrameFailure::RuntimeInvariant,
-                }
-            } else {
-                FrameFailure::RuntimeInvariant
-            });
+        let committed = match self.run_update_stage(Stage::FrameUpdate, report) {
+            Ok(committed) => committed,
+            Err(error) => {
+                report.failure = Some(error);
+                return;
+            }
+        };
+        if committed.exit_requested {
             return;
         }
+        if !committed.transitions.is_empty() {
+            self.resolve_transition(committed.transitions, false, report);
+        }
+        *force_zero_extraction_alpha |= self.apply_committed_pause(committed.pause);
+    }
 
-        let Some((failed_tokens, committed)) = apply_command_queue(
+    fn run_update_stage(
+        &mut self,
+        stage: Stage,
+        report: &mut LogicFrameReport,
+    ) -> Result<CommittedCommands, FrameFailure> {
+        let systems = match stage {
+            Stage::FixedUpdate => &mut self.active.fixed,
+            Stage::FrameUpdate => {
+                report.frame_update = FrameUpdateStatus::Interrupted;
+                &mut self.active.frame
+            }
+            Stage::Startup => return Err(FrameFailure::RuntimeInvariant),
+        };
+        if let Err(error) = run_stage(systems, &mut self.active.world) {
+            let tokens = discard_command_queue(&mut self.active.world)
+                .ok_or(FrameFailure::RuntimeInvariant)?;
+            if stage == Stage::FrameUpdate {
+                self.input.consume_frame_tokens(tokens);
+            }
+            return Err(match error {
+                StageExecutionFailure::System(error) => FrameFailure::System { stage, error },
+                StageExecutionFailure::RuntimeInvariant => FrameFailure::RuntimeInvariant,
+            });
+        }
+        if stage == Stage::FrameUpdate {
+            report.frame_update = FrameUpdateStatus::Completed;
+        }
+        let (failed_tokens, committed) = apply_command_queue(
             &mut self.active.world,
             &mut self.active.approved,
             self.application,
             self.active.generation,
             self.active.managed_entities,
             self.config.entity_limit(),
-        ) else {
-            report.failure = Some(FrameFailure::RuntimeInvariant);
-            return;
-        };
-        let committed = match committed {
-            Ok(committed) => committed,
-            Err(error) => {
-                self.consume_tokens(&failed_tokens);
-                report.failure = Some(match error {
-                    CommandCommitError::Batch(error) => FrameFailure::Commands {
-                        stage: Stage::FrameUpdate,
-                        error,
-                    },
-                    CommandCommitError::RuntimeInvariant => FrameFailure::RuntimeInvariant,
-                });
-                return;
+        )
+        .ok_or(FrameFailure::RuntimeInvariant)?;
+        let committed = committed.map_err(|error| {
+            if stage == Stage::FrameUpdate {
+                self.input.consume_frame_tokens(failed_tokens);
             }
-        };
+            match error {
+                CommandCommitError::Batch(error) => FrameFailure::Commands { stage, error },
+                CommandCommitError::RuntimeInvariant => FrameFailure::RuntimeInvariant,
+            }
+        })?;
         self.active.managed_entities = committed.live_entities;
         add_committed_counts(report, &committed);
-        let pause = committed.pause;
         if committed.exit_requested {
             report.exit_requested = true;
             report.transitions_suppressed_by_exit = committed.transitions.len();
-            self.input.clear_world_edges();
-            snap_runtime_interpolation(&mut self.active);
-            self.time.clear_accumulator();
-            return;
+            if !clear_fixed_snapshot::<A>(&mut self.active.world) {
+                return Err(FrameFailure::RuntimeInvariant);
+            }
         }
-        if !committed.transitions.is_empty() {
-            self.resolve_transition(committed.transitions, false, report);
-        }
-        *force_zero_extraction_alpha |= self.apply_committed_pause(pause);
+        Ok(committed)
     }
 
     fn apply_committed_pause(&mut self, pause: Option<bool>) -> bool {

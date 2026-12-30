@@ -162,6 +162,10 @@ impl TransitionIntentToken {
         self.issued_frame
     }
 
+    pub(crate) const fn occurrence(self) -> u64 {
+        self.occurrence
+    }
+
     pub(crate) const fn kind(self) -> IntentKind {
         self.kind
     }

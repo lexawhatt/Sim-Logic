@@ -2,6 +2,11 @@
 
 [Documentation](../README.md) / Examples
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - enable `desktop,text`.
+The first click captures the cursor. Click again to edit a block. Use N
+twice and check that the edit survives the trip. A missing `text` feature
+prevents the example from starting.
+
 Build, dig and walk between a green meadow and a sandy canyon. This is an
 original creative building game, not Minecraft compatibility or a full survival
 game. Terrain streams around the player; edits and the nine-slot hotbar survive
@@ -175,11 +180,11 @@ This example deliberately has no unlimited world or storage, crafting, multiplay
 sound or general drag-and-drop inventory.
 The inventory assigns slots; it is not a drag-and-drop widget toolkit. Layout is
 responsive; extremely small windows can still clip fixed-size font labels.
-The game exercises new Engine 0.4 capabilities, not every optional feature in
-the framework. Lighting is ambient plus one directional source: no shadows,
-point lights or physically based materials.
+Lighting combines ambient light and one directional source. The sandbox
+omits shadows, point lights and physically based materials.
 
-F3 reports player coordinates, signed chunk position, facing, seed, flight and
+F3 reports the Sim;Logic package version, player coordinates, signed chunk
+position, facing, seed, flight and
 ground state, resident/pending/generated chunks, retained edits, source mesh
 counts, render switches, target block and requested/actual mouse capture.
 Values refresh every 250 ms. The displayed host-frame interval is unscaled
@@ -201,8 +206,8 @@ diagnostics. Missing GPU samples are not reported as zero cost.
 
 This is a smoke drive, not a pixel oracle or an FPS guarantee. Standalone
 Engine recovery has a separate manual regression in
-[engine_dev4_gpu.rs](../../tests/engine_dev4_gpu.rs). Its original assertions pass
-on Engine 0.4.2 with NVIDIA/Vulkan; Intel is not confirmed. The Logic adapter still
+[engine_dev4_gpu.rs](../../tests/engine_dev4_gpu.rs). The recovery test passed
+with Engine 0.7.0 on NVIDIA Vulkan. Intel remains unverified. The Logic adapter still
 restores whole scenes to preserve shared resources and object IDs.
 
 The shared model and runtime scenarios can run without a window:

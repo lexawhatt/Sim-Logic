@@ -559,7 +559,7 @@ fn text_focus_boundary_rejects_late_commits_and_keeps_markers_consistent()
     use crate::input::TextEvent;
     let mut host = host(16)?;
     host.text_enabled = true;
-    host.collect_text(TextEvent::Commit("до".into()));
+    host.collect_text(TextEvent::Commit("before".into()));
     host.collect_focus_loss();
     host.collect_text(TextEvent::Commit("late".into()));
     assert_eq!(host.pending_text, [TextEvent::Cancel]);
@@ -569,8 +569,8 @@ fn text_focus_boundary_rejects_late_commits_and_keeps_markers_consistent()
     host.collect_text(TextEvent::Commit("still late".into()));
     assert!(host.pending_text.is_empty());
     host.text_focused = true;
-    host.collect_text(TextEvent::Commit("после".into()));
-    assert_eq!(host.pending_text, [TextEvent::Commit("после".into())]);
+    host.collect_text(TextEvent::Commit("after".into()));
+    assert_eq!(host.pending_text, [TextEvent::Commit("after".into())]);
     crate::input::validate_text_order(&host.pending_events, &host.pending_text)?;
     Ok(())
 }

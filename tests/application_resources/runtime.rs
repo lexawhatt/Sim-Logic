@@ -302,17 +302,27 @@ fn missing_requirement_is_rejected_before_the_factory_runs() -> Result<(), Box<d
         Err(error) => error,
         Ok(_) => return Err("an unregistered AppRes dependency must reject build".into()),
     };
-    let (resource, stage, system) = match error {
+    let (resource, stage, system, location) = match error {
         RunnerBuildError::MissingApplicationResource {
             resource,
             stage,
             system,
-        } => (resource, stage, system),
+            location,
+        } => (resource, stage, system, location),
         error => return Err(format!("unexpected build error: {error}").into()),
     };
     assert!(resource.ends_with("::Missing"));
     assert_eq!(stage, Stage::FixedUpdate);
     assert!(system.ends_with("::require_missing"));
+    assert_eq!(
+        location,
+        SystemLocation {
+            stage,
+            system,
+            index: 0,
+            world: None
+        }
+    );
     assert_eq!(factory_runs.load(Ordering::SeqCst), 0);
     Ok(())
 }

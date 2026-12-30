@@ -102,6 +102,19 @@ struct Descriptor {
     detail: (u32, u32),
 }
 
+/// Frozen CPU admission for one specific extracted frame and surface. The
+/// compositor only charges the color output once this decision has succeeded.
+pub(in crate::desktop) struct LayeredPlan<'a> {
+    snapshot: ThreeDSnapshot<'a>,
+    limits: ThreeDRenderLimits,
+    requested: LayeredView3d,
+    counts: [usize; 2],
+    descriptor: Descriptor,
+    dimensions: LayeredDimensions3d,
+    planning_time: Duration,
+    pub(in crate::desktop) color_bytes: usize,
+}
+
 pub(super) struct LayeredDesktop {
     pub(super) scenes: [RetainedScene; 2],
     cuboids: [Vec<ResolvedCuboid3d>; 2],
@@ -192,13 +205,12 @@ impl LayeredDesktop {
         }
         DesktopThreeDError::Layered(error)
     }
-    pub(super) fn prepare(
+    pub(super) fn plan<'a>(
         &mut self,
-        renderer: &mut WgpuRenderer,
-        snapshot: ThreeDSnapshot<'_>,
+        renderer: &WgpuRenderer,
+        snapshot: ThreeDSnapshot<'a>,
         limits: ThreeDRenderLimits,
-        provenance: DesktopLayeredProvenance,
-    ) -> Result<DesktopLayeredFrame, DesktopThreeDError> {
+    ) -> Result<LayeredPlan<'a>, DesktopThreeDError> {
         self.ready = false;
         let start = Instant::now();
         let requested = snapshot
@@ -236,6 +248,64 @@ impl LayeredDesktop {
         {
             return Err(DesktopThreeDError::LayeredRejected(reason));
         }
+        let color_bytes = color_target_bytes_at(renderer, dimensions.detail)?;
+        // Sim;Engine uses a four-byte depth attachment per texel. Charge one
+        // Base pair and three Detail-sized pairs, including old/new overlap
+        // on replacement. Engine repeats admission before allocating.
+        let target_bytes = attachment_bytes(
+            dimensions,
+            color_target_bytes_at(renderer, dimensions.base)?,
+            color_bytes,
+        )?;
+        let previous = if self.descriptor == Some(descriptor) {
+            0
+        } else {
+            self.target
+                .as_ref()
+                .map_or(0, LayeredTarget3d::allocation_bytes)
+        };
+        let peak_bytes = previous
+            .checked_add(target_bytes)
+            .ok_or(DesktopThreeDError::InvalidTargetLayout)?;
+        if target_bytes > allowance.max_target_bytes() || peak_bytes > allowance.max_peak_bytes() {
+            let reason = LayeredRejection3d::TargetBudget {
+                target_bytes,
+                peak_bytes,
+            };
+            self.rejected = Some((descriptor, allowance, reason));
+            return Err(DesktopThreeDError::LayeredRejected(reason));
+        }
+        Ok(LayeredPlan {
+            snapshot,
+            limits,
+            requested,
+            counts,
+            descriptor,
+            dimensions,
+            color_bytes,
+            planning_time: start.elapsed(),
+        })
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        renderer: &mut WgpuRenderer,
+        plan: LayeredPlan<'_>,
+        provenance: DesktopLayeredProvenance,
+    ) -> Result<DesktopLayeredFrame, DesktopThreeDError> {
+        let start = Instant::now();
+        let LayeredPlan {
+            snapshot,
+            limits,
+            requested,
+            counts,
+            descriptor,
+            dimensions,
+            planning_time,
+            ..
+        } = plan;
+        let viewport = descriptor.viewport;
+        let allowance = limits.layered_limits();
         let budget =
             RenderTargetBudget::new(allowance.max_target_bytes(), allowance.max_peak_bytes());
         let (action, peak) = if self.descriptor == Some(descriptor) {
@@ -392,7 +462,7 @@ impl LayeredDesktop {
                 },
             ));
         }
-        let preparation_time = start.elapsed();
+        let preparation_time = planning_time.saturating_add(start.elapsed());
         let submitted = Instant::now();
         let reports = renderer
             .render_layered_scene3d(target, base, detail, camera, budgets)
@@ -414,6 +484,23 @@ impl LayeredDesktop {
         })
     }
 }
+fn attachment_bytes(
+    dimensions: LayeredDimensions3d,
+    base_color: usize,
+    detail_color: usize,
+) -> Result<usize, DesktopThreeDError> {
+    let pair = |(width, height): (u32, u32), color: usize| {
+        (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)?
+            .checked_add(color)
+    };
+    pair(dimensions.detail, detail_color)
+        .and_then(|detail| detail.checked_mul(3))
+        .and_then(|three| three.checked_add(pair(dimensions.base, base_color)?))
+        .ok_or(DesktopThreeDError::InvalidTargetLayout)
+}
+
 fn push<T>(values: &mut Vec<T>, value: T) -> Result<(), DesktopThreeDError> {
     if values.len() == values.capacity() {
         values

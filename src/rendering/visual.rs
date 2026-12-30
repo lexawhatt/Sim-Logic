@@ -19,7 +19,9 @@ use std::{error::Error, fmt};
 #[derive(Debug, Clone, Copy, PartialEq, Component)]
 pub struct Transform2d {
     previous_translation: Vec2,
-    translation: Vec2,
+    // Keep sub-pixel motion across ticks. Extraction and overlap queries both
+    // use the same rounded endpoint returned by translation().
+    accumulated: [f64; 2],
 }
 
 impl Transform2d {
@@ -28,7 +30,7 @@ impl Transform2d {
         validate_translation(translation)?;
         Ok(Self {
             previous_translation: translation,
-            translation,
+            accumulated: [translation.x().into(), translation.y().into()],
         })
     }
 
@@ -42,9 +44,21 @@ impl Transform2d {
         Self::new(Vec2::new(x, y))
     }
 
-    /// Returns the current canonical world-space translation.
+    /// Returns the current world-space endpoint used by drawing and collision.
+    ///
+    /// Each coordinate is rounded once from the accumulated position to `f32`.
     pub const fn translation(&self) -> Vec2 {
-        self.translation
+        Vec2::new(self.accumulated[0] as f32, self.accumulated[1] as f32)
+    }
+
+    /// Returns the current position before rounding the endpoint to `f32`.
+    ///
+    /// Relative offsets accumulate in `f64`. Absolute writes and teleports
+    /// replace the accumulator with the supplied coordinates. The additional
+    /// precision preserves small motion across ticks but does not change the
+    /// precision of the standard collision and rendering helpers.
+    pub const fn accumulated_translation(&self) -> [f64; 2] {
+        self.accumulated
     }
 
     /// Returns the previous committed fixed-tick translation.
@@ -60,20 +74,23 @@ impl Transform2d {
     /// the first-slice runner.
     pub fn set_translation(&mut self, translation: Vec2) -> Result<(), VisualValueError> {
         validate_translation(translation)?;
-        self.translation = translation;
+        self.accumulated = [translation.x().into(), translation.y().into()];
         Ok(())
     }
 
     /// Applies a finite world-space offset atomically.
     ///
-    /// An invalid offset or arithmetic overflow leaves the transform unchanged.
+    /// Adds each offset to the `f64` accumulator, retaining motion smaller
+    /// than one representable step at the current `f32` endpoint. An invalid
+    /// offset or an endpoint that rounds to infinity leaves both axes unchanged.
     /// FrameUpdate Systems cannot request mutable access to this component in
     /// the first-slice runner.
     pub fn translate_by(&mut self, delta: Vec2) -> Result<(), VisualValueError> {
         validate_translation(delta)?;
-        let translation = self.translation + delta;
-        validate_translation(translation)?;
-        self.translation = translation;
+        let x = self.accumulated[0] + f64::from(delta.x());
+        let y = self.accumulated[1] + f64::from(delta.y());
+        validate_translation(Vec2::new(x as f32, y as f32))?;
+        self.accumulated = [x, y];
         Ok(())
     }
 
@@ -81,8 +98,9 @@ impl Transform2d {
     ///
     /// The source and the returned previous interpolation endpoint remain
     /// unchanged. Validation and arithmetic are exactly those of
-    /// [`Transform2d::translate_by`]. This is useful for checking a proposed
-    /// pose before deciding whether to update the live component.
+    /// [`Transform2d::translate_by`]. When a proposed pose passes collision
+    /// checks, assign the complete returned transform to preserve fractional
+    /// motion across ticks.
     pub fn translated_by(&self, delta: Vec2) -> Result<Self, VisualValueError> {
         let mut translated = *self;
         translated.translate_by(delta)?;
@@ -93,24 +111,19 @@ impl Transform2d {
     /// FrameUpdate Systems cannot request mutable access to this component in
     /// the first-slice runner.
     pub fn teleport(&mut self, translation: Vec2) -> Result<(), VisualValueError> {
-        validate_translation(translation)?;
+        self.set_translation(translation)?;
         self.previous_translation = translation;
-        self.translation = translation;
         Ok(())
     }
 
     /// Captures the current translation as the previous fixed-tick endpoint.
     pub(crate) fn begin_fixed_tick(&mut self) {
-        self.previous_translation = self.translation;
+        self.previous_translation = self.translation();
     }
 
     /// Removes interpolation history without changing canonical translation.
     pub(crate) fn snap_interpolation(&mut self) {
-        self.previous_translation = self.translation;
-    }
-
-    pub(crate) fn restore_previous_translation(&mut self, previous: Vec2) {
-        self.previous_translation = previous;
+        self.previous_translation = self.translation();
     }
 }
 
@@ -118,7 +131,7 @@ impl Default for Transform2d {
     fn default() -> Self {
         Self {
             previous_translation: Vec2::ZERO,
-            translation: Vec2::ZERO,
+            accumulated: [0.0; 2],
         }
     }
 }
@@ -518,11 +531,6 @@ impl ActiveCamera2d {
         self.previous_camera = self.camera;
     }
 
-    pub(crate) fn restore_previous_center(&mut self, previous: Vec2) {
-        let result = self.previous_camera.set_center(previous);
-        debug_assert!(result.is_ok(), "valid camera backup was rejected");
-    }
-
     pub(crate) fn interpolated_camera(&self, alpha: f32) -> Camera2d {
         let center = self
             .previous_camera
@@ -849,6 +857,10 @@ mod tests {
     }
 
     fn assert_transform_bits_eq(actual: Transform2d, expected: Transform2d) {
+        assert_eq!(
+            actual.accumulated_translation().map(f64::to_bits),
+            expected.accumulated_translation().map(f64::to_bits)
+        );
         assert_vec2_bits_eq(actual.translation(), expected.translation());
         assert_vec2_bits_eq(
             actual.previous_translation(),
@@ -922,16 +934,14 @@ mod tests {
     }
 
     #[test]
-    fn whole_camera_replacement_interpolates_only_a_restored_center() -> Result<(), Box<dyn Error>>
-    {
-        let mut active = ActiveCamera2d::new(Camera2d::new(Vec2::ZERO, 20.0)?);
-        let previous = active.previous_center();
-
+    fn interpolating_a_camera_preserves_current_projection() -> Result<(), Box<dyn Error>> {
         let mut replacement = Camera2d::new(Vec2::new(10.0, 4.0), 40.0)?;
         replacement.set_rotation(0.75)?;
         replacement.set_projection(sim_engine::Projection2d::new(0.25, 2.0)?);
-        active = ActiveCamera2d::new(replacement);
-        active.restore_previous_center(previous);
+        let active = ActiveCamera2d {
+            previous_camera: Camera2d::new(Vec2::ZERO, 20.0)?,
+            camera: replacement,
+        };
 
         let presentation = active.interpolated_camera(0.5);
         assert_eq!(presentation.center(), Vec2::new(5.0, 2.0));

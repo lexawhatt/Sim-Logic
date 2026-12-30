@@ -171,6 +171,9 @@ impl DesktopGeometry {
             let mut records = snapshot
                 .screen_primitive_run_records(run)
                 .ok_or(DesktopScreenError::InvalidDrawPlan)?
+                // Filtering after partitioning would let a hidden fallback
+                // primitive or the 256th slot split a visible compact run.
+                .filter(executable_record)
                 .peekable();
             let scene = snapshot
                 .screen_rectangle_run(run)
@@ -254,6 +257,16 @@ impl DesktopGeometry {
         }
         Ok(())
     }
+}
+
+fn executable_record(record: &ResolvedScreenPrimitive) -> bool {
+    let clip = match record {
+        ResolvedScreenPrimitive::Rectangle(value) => value.visual().clip(),
+        ResolvedScreenPrimitive::Line { visual, .. } => visual.clip(),
+        ResolvedScreenPrimitive::Circle { visual, .. } => visual.clip(),
+        ResolvedScreenPrimitive::Polyline { visual, .. } => visual.clip(),
+    };
+    clip != crate::screen::ScreenClip::Empty
 }
 
 fn compact_candidate(record: &ResolvedScreenPrimitive) -> bool {

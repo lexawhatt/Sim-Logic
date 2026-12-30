@@ -44,8 +44,6 @@ use crate::headless::{
     FrameTransition, LifecycleEvent, RunnerBuildError, TransitionRequestFailure,
 };
 
-use super::rendering::capture_and_begin_fixed_interpolation;
-
 mod fixtures;
 use fixtures::*;
 

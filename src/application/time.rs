@@ -103,6 +103,7 @@ impl TimeConfig {
 
     /// Sets the initial finite, non-negative simulation time scale.
     ///
+    /// Zero freezes fixed execution until a positive scale is set.
     /// The configuration remains unchanged when validation fails.
     pub fn set_time_scale(&mut self, time_scale: f64) -> Result<(), TimeConfigurationError> {
         validate_time_scale(time_scale)?;
@@ -329,7 +330,10 @@ impl FixedFramePlan {
         self.dropped_time
     }
 
-    /// Returns the wall delta after applying time scale.
+    /// Returns the accepted scaled duration, rounded to nanoseconds with the
+    /// fractional remainder carried into later frames, even across scale changes.
+    /// Uses the exact binary value of the supplied `f64` scale. An exact half
+    /// nanosecond rounds up. Each delta is the increment of the rounded sum.
     pub const fn scaled_delta(self) -> Duration {
         self.scaled_delta
     }
@@ -389,6 +393,7 @@ pub(crate) struct TimeState {
     config: TimeConfig,
     paused: bool,
     accumulator: Duration,
+    fractional_nanos: FractionalNanos,
     next_tick_index: u64,
     remaining_planned_ticks: u32,
 }
@@ -399,20 +404,21 @@ impl TimeState {
             config,
             paused: false,
             accumulator: Duration::ZERO,
+            fractional_nanos: FractionalNanos::INITIAL,
             next_tick_index: 0,
             remaining_planned_ticks: 0,
         }
     }
 
     pub(crate) fn frame_time(&self, elapsed: Duration) -> FrameTimeState {
-        FrameTimeState::new(elapsed, self.paused)
+        FrameTimeState::new(elapsed, self.is_paused())
     }
 
     pub(crate) fn plan_frame(
         &mut self,
         elapsed: Duration,
     ) -> Result<FixedFramePlan, TimeAdvanceError> {
-        if self.paused {
+        if self.is_paused() {
             self.remaining_planned_ticks = 0;
             return Ok(FixedFramePlan {
                 ticks_to_attempt: 0,
@@ -422,7 +428,8 @@ impl TimeState {
             });
         }
 
-        let scaled_delta = scale_duration(elapsed, self.config.time_scale)?;
+        let (scaled_delta, fractional_nanos) =
+            scale_duration(elapsed, self.config.time_scale, self.fractional_nanos)?;
         let accumulated = self
             .accumulator
             .checked_add(scaled_delta)
@@ -448,6 +455,7 @@ impl TimeState {
             .ok_or(TimeAdvanceError::DurationAccountingOverflow)?;
 
         self.accumulator = retained;
+        self.fractional_nanos = fractional_nanos;
         self.remaining_planned_ticks = planned_ticks;
 
         Ok(FixedFramePlan {
@@ -459,7 +467,7 @@ impl TimeState {
     }
 
     pub(crate) fn begin_fixed_tick(&mut self) -> Result<FixedTimeState, FixedTickError> {
-        if self.paused {
+        if self.is_paused() {
             return Err(FixedTickError::Paused);
         }
         if self.remaining_planned_ticks == 0 || self.accumulator < self.config.fixed_step {
@@ -512,6 +520,7 @@ impl TimeState {
 
     pub(crate) fn clear_accumulator(&mut self) {
         self.accumulator = Duration::ZERO;
+        self.fractional_nanos = FractionalNanos::INITIAL;
         self.remaining_planned_ticks = 0;
     }
 
@@ -523,7 +532,7 @@ impl TimeState {
     }
 
     pub(crate) const fn is_paused(&self) -> bool {
-        self.paused
+        self.paused || self.config.time_scale == 0.0
     }
 
     pub(crate) fn set_time_scale(&mut self, time_scale: f64) -> Result<(), TimeConfigurationError> {
@@ -541,7 +550,7 @@ impl TimeState {
     }
 
     pub(crate) fn interpolation_alpha(&self) -> Option<f64> {
-        if self.paused {
+        if self.is_paused() {
             return Some(0.0);
         }
         if self.accumulator >= self.config.fixed_step {
@@ -563,21 +572,78 @@ fn normalize_zero(value: f64) -> f64 {
     if value == 0.0 { 0.0 } else { value }
 }
 
-fn scale_duration(elapsed: Duration, time_scale: f64) -> Result<Duration, TimeAdvanceError> {
-    if time_scale == 0.0 {
-        return Ok(Duration::ZERO);
-    }
-    if time_scale == 1.0 {
-        return Ok(elapsed);
-    }
+// Every finite f64 is an integer times a power of two, down to 2^-1074.
+// Nine little-endian limbs hold that entire fractional range. Carrying the
+// exact residue avoids frame-split dependence even at a half-nanosecond tie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FractionalNanos([u128; 9]);
 
-    let scaled_seconds = elapsed.as_secs_f64() * time_scale;
-    Duration::try_from_secs_f64(scaled_seconds).map_err(|_| {
-        TimeAdvanceError::ScaledDeltaOutOfRange {
+impl FractionalNanos {
+    // Round the cumulative duration to nearest ns by adding half a nanosecond
+    // once, then returning only the integer carry on each accepted frame.
+    const INITIAL: Self = {
+        let mut words = [0; 9];
+        words[8] = 1 << 127;
+        Self(words)
+    };
+
+    // Add product * 2^exponent and return its whole-nanosecond contribution.
+    fn add(&mut self, product: u128, exponent: i32) -> Option<u128> {
+        if product == 0 {
+            return Some(0);
+        }
+        if exponent >= 0 {
+            let shift = exponent as u32;
+            return (shift <= product.leading_zeros()).then(|| product << shift);
+        }
+        let offset = self.0.len() * 128 - exponent.unsigned_abs() as usize;
+        let shift = offset % 128;
+        let mut low = product << shift;
+        let mut high = product.checked_shr(128 - shift as u32).unwrap_or_default();
+        // A shifted u128 spans at most two limbs. Beyond those, only a
+        // one-bit carry can propagate. The first limb past the array is whole.
+        for word in &mut self.0[offset / 128..] {
+            let (sum, carry) = word.overflowing_add(low);
+            *word = sum;
+            low = high + u128::from(carry);
+            high = 0;
+            if low == 0 {
+                break;
+            }
+        }
+        Some(low)
+    }
+}
+
+fn scale_duration(
+    elapsed: Duration,
+    time_scale: f64,
+    mut remainder: FractionalNanos,
+) -> Result<(Duration, FractionalNanos), TimeAdvanceError> {
+    if time_scale == 1.0 || elapsed.is_zero() {
+        return Ok((elapsed, remainder));
+    }
+    let bits = time_scale.to_bits();
+    let biased = (bits >> 52) as i32;
+    let exponent = biased.max(1) - 1023 - 52;
+    let mut significand = u128::from(bits & ((1 << 52) - 1));
+    if biased != 0 {
+        significand |= 1 << 52;
+    }
+    let nanos = elapsed.as_nanos();
+    // Multiplying each 64-bit half by a 53-bit significand fits in u128,
+    // even for Duration::MAX. The products share one fractional carry.
+    let low = u128::from(nanos as u64) * significand;
+    let high = (nanos >> 64) * significand;
+    let whole = remainder
+        .add(low, exponent)
+        .and_then(|whole| whole.checked_add(remainder.add(high, exponent + 64)?))
+        .and_then(duration_from_nanoseconds)
+        .ok_or(TimeAdvanceError::ScaledDeltaOutOfRange {
             elapsed,
             time_scale,
-        }
-    })
+        })?;
+    Ok((whole, remainder))
 }
 
 fn duration_from_nanoseconds(nanoseconds: u128) -> Option<Duration> {
@@ -794,6 +860,86 @@ mod tests {
         assert_eq!(plan.scaled_delta(), Duration::from_millis(12));
         assert_eq!(plan.ticks_to_attempt(), 1);
         assert_eq!(time.frame_time(elapsed).delta(), elapsed);
+    }
+
+    #[test]
+    fn scaled_frames_keep_fractional_nanoseconds_across_pauses_and_scale_changes() {
+        let mut split = TimeState::new(config(10, 8).with_time_scale(0.1).unwrap());
+        let mut together = split.clone();
+        for _ in 0..3 {
+            split.plan_frame(Duration::from_nanos(33_333_333)).unwrap();
+        }
+        together
+            .plan_frame(Duration::from_nanos(99_999_999))
+            .unwrap();
+        assert_eq!(split.accumulator(), together.accumulator());
+        assert_eq!(split.remaining_planned_ticks(), 1);
+
+        split.clear_accumulator();
+        split.set_time_scale(0.25).unwrap();
+        split.plan_frame(Duration::from_nanos(1)).unwrap();
+        assert_eq!(split.accumulator(), Duration::ZERO);
+        split.set_time_scale(0.0).unwrap();
+        assert!(split.frame_time(Duration::ZERO).is_paused());
+        split.plan_frame(Duration::MAX).unwrap();
+        split.set_time_scale(0.5).unwrap();
+        split.plan_frame(Duration::from_nanos(1)).unwrap();
+        assert_eq!(split.accumulator(), Duration::from_nanos(1));
+        split.plan_frame(Duration::from_nanos(1)).unwrap();
+        assert_eq!(split.accumulator(), Duration::from_nanos(1));
+        split.set_time_scale(f64::MAX).unwrap();
+        assert!(matches!(
+            split.plan_frame(Duration::MAX),
+            Err(TimeAdvanceError::ScaledDeltaOutOfRange { .. })
+        ));
+        assert_eq!(split.accumulator(), Duration::from_nanos(1));
+    }
+
+    #[test]
+    fn scaling_matches_whole_frames_at_binary_rounding_boundaries() {
+        for (scale, first, second) in [
+            (
+                0.1,
+                Duration::from_nanos(10_000_004),
+                Duration::from_nanos(89_999_991),
+            ),
+            (0.5, Duration::from_nanos(1), Duration::from_nanos(2)),
+            (
+                0.1,
+                Duration::from_secs(u64::MAX - 1),
+                Duration::from_nanos(123_456_789),
+            ),
+            (
+                f64::from_bits(1),
+                Duration::from_nanos(1),
+                Duration::from_nanos(1),
+            ),
+            (
+                2.0_f64.powi(-128),
+                Duration::from_nanos(1),
+                Duration::from_secs(3),
+            ),
+            (
+                2.0_f64.powi(60),
+                Duration::from_nanos(3),
+                Duration::from_nanos(1),
+            ),
+        ] {
+            let (left, carry) = scale_duration(first, scale, FractionalNanos::INITIAL).unwrap();
+            let (right, carry) = scale_duration(second, scale, carry).unwrap();
+            let whole = scale_duration(first + second, scale, FractionalNanos::INITIAL).unwrap();
+            assert_eq!((left + right, carry), whole);
+        }
+        let (rounded, _) = scale_duration(
+            Duration::from_nanos(99_999_995),
+            0.1,
+            FractionalNanos::INITIAL,
+        )
+        .unwrap();
+        assert_eq!(rounded, Duration::from_millis(10));
+        let (half_max, _) = scale_duration(Duration::MAX, 0.5, FractionalNanos::INITIAL).unwrap();
+        assert_eq!(half_max, Duration::from_secs(1 << 63));
+        assert!(scale_duration(Duration::MAX, 2., FractionalNanos::INITIAL).is_err());
     }
 
     #[test]

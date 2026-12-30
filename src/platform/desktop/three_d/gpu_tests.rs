@@ -284,6 +284,7 @@ fn run(renderer: &mut WgpuRenderer) -> LogicResult {
         renderer.adapter_name(),
         renderer.adapter_backend()
     );
+    mutations::shared_revision(renderer)?;
     mutations::run(renderer)?;
     let mut game = game()?;
     let mut cache = DesktopThreeD::new();

@@ -2,12 +2,47 @@
 
 [Documentation](../README.md) / Guides
 
+Why can a score be correct in memory while the results screen still has
+nothing to show? Follow one point through a change of World. From the
+[development checkout](../Getting-Started.md#use-the-development-branch),
+run the example without a window.
+
+```bash
+cargo run --locked --no-default-features --example two_worlds
+```
+
+The last two lines both show `score=1`, but only the third frame shows
+`shown=Some(1)`. Open [two_worlds.rs](../../examples/two_worlds.rs) at
+the loop over `frames`. After the call to `report.fixed_ticks_attempted()`,
+add `println!("{:?}", report.frame_update());` and run the example again.
+
+1. **Completed.** The program supplies a Space press. One fixed System
+   produces a point and the next adds it to the score. FrameUpdate runs in
+   the play World.
+2. **SkippedForTransition.** Enter replaces the World during a fixed tick.
+   The new room already owns a `Results` value. Its screen update has yet
+   to run.
+3. **Completed.** The new World's `show` System runs and copies the surviving
+   score into `Results`.
+
+To reproduce a common setup mistake, replace
+`app.add_frame_system_for(end, show)?;` with `app.add_frame_system(show);`.
+The initial World now fails to start because `show` requires `Results` there
+too. Restore the scoped registration before continuing.
+
+Start with [how the functions get their data](#objects-data-and-functions)
+or jump to [update order](#update-order), [pausing](#pause-and-exit) or
+[reading a failed frame](#drawing-and-diagnosing-failures). The
+[Moving Ball lesson](../examples/Moving-Ball.md) uses the same stages with
+a window and the default `desktop` feature.
+
 ## Objects, data, and functions
 
-An entity is an object identity. Components are ordinary Rust values attached
-to it: position, appearance, velocity, or your own data. A System is a function
-that reads or changes matching data. This separation is often called ECS:
-Entity, Component, System.
+A ball is one **entity**. Its position, color and speed can live in separate
+**components**, ordinary Rust values attached to that entity. A **System**
+is a function that reads or changes the matching data. For example, movement
+can update positions without knowing how balls are drawn. Together these
+three terms give the name Entity Component System (ECS).
 
 `Query<&mut Transform2d, With<Player>>` means "give me the positions of enabled
 managed entities carrying `Player`, and let me change them". `Single` instead
@@ -29,7 +64,67 @@ A resource is one shared value rather than one value per entity:
 Insert World Resources through `WorldBuilder::insert_resource`. Register
 Application Resources once with `Application::register_app_resource` before
 starting. Factories and Startup cannot read or change live Application
-Resources.
+Resources. Use `#[derive(Resource)]` on a World Resource. The derive adds
+Bevy's storage marker. Inserting a manual implementation without that marker
+returns `ComponentApprovalError::MissingResourceMarker`.
+
+## Choose which Worlds run a System
+
+A global `add_fixed_system(count)` runs in every World. In the example,
+`start` and `end` are handles returned by `register_world`. Use
+`app.add_fixed_system_for(start, count)?` to handle points only in the play
+room and `app.add_frame_system_for(end, show)?` to display them only on the
+results screen. That lets `show` request `ResMut<Results>` unconditionally.
+
+A factory is the function that creates a World each time the application
+enters it. Reentering the same room creates a fresh set of entities and World
+Resources. Store persistent values like the score in
+[Application Resources](Entities-and-Resources.md#choose-where-shared-state-lives).
+
+For any stage, including Startup, use `add_system_for(world, stage, system)?`
+or `add_fallible_system_for(world, stage, system)?`. The fixed and frame
+shortcuts also have fallible forms. The factory handle must belong to this
+Application. Each World generation receives new instances of the matching
+Systems in their original registration order.
+
+`app.schedule(stage)` lists all registrations. After startup,
+`runner.schedule(stage)` lists just those for the active World. Each entry's
+`location` contains the stage, zero-based index, System name and optional
+factory scope. Filtering keeps the original indices, so two identically named
+closures remain distinguishable. Inspect `parameters` for the type, storage
+kind, optional Resource access and whether an argument can write. A query
+can include both read-only and mutable fields.
+
+## Diagnose setup errors
+
+- `try_add_system(stage, system)?`, `try_add_fallible_system` and scoped
+  registrations report parameter errors immediately. They leave the lists
+  unchanged on rejection. The fluent global methods retain the first error
+  and report it when building the runner, before calling a factory.
+- Both input parameters must use the Application's action type. Neither is
+  available in Startup. Each is empty in the other update stage. `FrameText`
+  is empty in Startup and FixedUpdate. Use `FixedTime` in FixedUpdate and
+  `FrameTime` or `FrameViewport` in FrameUpdate.
+- Replace a conflicting `Res<T>` and `ResMut<T>` pair with one `ResMut<T>`.
+  Application Resources work the same way. Read earlier events through
+  `EventWriter::iter` when also writing that channel. A System can borrow the
+  command queue only once. Bevy still checks component query aliasing, which
+  may depend on filters and can panic during initialization.
+- The builder checks Application Resource registrations before any factory.
+  A missing type identifies its first requesting System, including the
+  registration index and scope, even if the initial World uses another scope.
+  A forbidden Startup request carries the same information. During candidate
+  preparation, a forbidden FrameUpdate write to a transform or camera instead
+  identifies the concrete World being prepared and the original stage index.
+- Each candidate checks required Startup World Resources before Startup and
+  required update Resources after Startup Commands commit. A missing resource
+  reports `SystemSetupError::MissingWorldResource` with the factory name and
+  offending registration. A failed replacement keeps the old World active.
+  Use `Option<Res<T>>` or `Option<ResMut<T>>` when absence is part of the rule.
+  Ordinary updates never run as a preflight. For example, a `Single` query
+  can still fail when its System runs. Inspect `SystemRunFailure::kind()` to
+  distinguish an execution failure, a returned error, event delivery or a
+  runtime invariant. `location()` includes the active factory and stage index.
 
 ## Window modes, cursor shapes, and keyboard keys
 
@@ -69,9 +164,14 @@ Bind F11 explicitly if your application wants that shortcut.
 
 ## Update order
 
-Systems in each stage run sequentially in registration order. Adding a
-standard helper System places it at that exact position too; no separate
-hidden movement schedule runs afterward.
+A **frame** is one call to the application loop. A **tick** advances the
+simulation by a fixed interval. If the interval is 10 ms, a frame with 25 ms
+of elapsed time starting from zero runs two ticks and carries 5 ms forward.
+With another 5 ms, the next frame runs one tick. This assumes normal speed,
+no pause and enough catch-up capacity.
+
+A **stage** is an ordered list of Systems. They run sequentially in the
+order you register them. This includes standard helpers such as movement.
 
 1. Build an isolated World through its registered factory, run `Startup`, and
    validate that it can produce a render snapshot.
@@ -196,6 +296,15 @@ in the current one. Press and release edges collected while paused remain
 FrameInput-only; they do not replay into FixedInput after resume. Held state
 still persists.
 
+A zero time scale also pauses fixed simulation. It discards pending fixed
+edges and lets FrameUpdate respond to unscaled wall time. Restore a positive
+scale to run fixed ticks again. An explicit pause must also be released. Both
+`runner.is_paused()` and `FrameTime::is_paused()` reflect the combined state.
+Scaling rounds to the nearest nanosecond (ties upward) and carries the
+fractional remainder across frames, pauses and scale changes. Record the
+original intervals or tick numbers for replay because per-frame input and
+catch-up limits still matter.
+
 Pause is Application-owned and survives World replacement. Replacement keeps
 its own stronger time-cleanup rules. A replacement failure does not undo a
 pause change from an otherwise committed batch.
@@ -230,6 +339,11 @@ built:
 | Different intents, same target | One replacement with a convergence warning. |
 | Different intents, different targets | Rejected as a conflict. |
 
+A request from FrameUpdate consumes the current input occurrence even if
+another request conflicts with it. Saving an old frame token and submitting
+it later is invalid. It cannot consume a press waiting for the next fixed tick.
+A delivered fixed batch retires together after its first fixed tick.
+
 The target is built in isolation, including Startup and render validation.
 If preparation fails, the old World stays active. The factory must finish
 synchronously, change only its candidate, and avoid I/O, workers, or shared
@@ -242,6 +356,13 @@ not user-defined `WorldExit` or `WorldEnter` hooks. The new World can be
 extracted in the same frame; its ordinary update Systems begin on a later
 frame. A fixed-stage replacement attempt skips the remaining fixed ticks and
 FrameUpdate even if the transition is rejected or preparation fails.
+
+Read `Res<LastTransition>` in an update System to report a failed attempt
+in the window. `latest()` is empty before the first attempt. Its record holds
+the accepted frame index, source generation, selected target if any, and
+`TransitionStatus`. Process each frame index once. Idle frames keep the same
+value. A suppressed request on exit or a discarded command batch creates no
+record. See the [two attempts and idle frame test](../../tests/transition_feedback.rs).
 
 The public path currently has no transition payload store, asynchronous
 preparation, fallible activation hooks, or `Faulted` recovery schedule. Panic,
@@ -277,9 +398,42 @@ are not promised to allocate nothing.
 `FrameOutcome::Rejected` means frame inputs were refused before the frame
 changed live state. `FrameOutcome::Advanced` means it started; inspect its
 report for System, command, or extraction failures and for transition results.
-A previously published snapshot can remain after failure. Headless consumers
-must compare its World generation with the active generation before treating
-it as current visual state.
 
-For executable usage patterns, return to [getting started](../Getting-Started.md)
-or the [example applications](../../examples).
+| Question | Evidence from this call |
+| --- | --- |
+| Did FrameUpdate get input? | `report.frame_update()` distinguishes completion, interruption and skipping due to failure, exit or transition. |
+| Did logic fail? | Inspect `report.failure()`. A failed fixed tick consumes its time. If the host continues, interpolation starts from current state, including partial direct writes. |
+| Did the World change? | Inspect `report.transition()`. `PreparationFailed` can leave `failure()` empty and the old World active. |
+| Was a fresh snapshot published? | `report.extracted_generation()` must be `Some(active_generation)` for this call. The last retained image can be older even within the same generation. |
+| Did the user see it? | Inspect desktop presentation results, skips and rejections separately. |
+
+Prefer `advance_frame_with_snapshot` for a headless host that needs only new
+data. Rejection, failure and exit give `None` for the snapshot. A failed
+transition can still produce a fresh picture of the original World. Use
+`extracted_frame()` when you intentionally want the last complete picture,
+including the initial snapshot from `build_headless`.
+
+```rust,no_run
+use sim_logic::prelude::*;
+
+fn advance(runner: &mut HeadlessRunner<u8>, request: FrameRequest<'_>) -> LogicResult {
+    let (outcome, snapshot) = runner.advance_frame_with_snapshot(request);
+    match outcome {
+        FrameOutcome::Rejected(error) => return Err(error.into()),
+        FrameOutcome::Advanced(report) => {
+            if let Some(error) = report.failure() {
+                return Err(error.to_string().into());
+            }
+            println!("transition {:?}", report.transition());
+            if let Some(frame) = snapshot {
+                assert_eq!(Some(frame.world_generation()), report.extracted_generation());
+            }
+        }
+    }
+    Ok(())
+}
+```
+
+To write your own rule, start with [entities and events](Entities-and-Resources.md)
+and follow the [Coin Pickup lesson](../examples/Coin-Pickup.md). For other
+working applications, choose a task in the [example catalog](../../examples/README.md).

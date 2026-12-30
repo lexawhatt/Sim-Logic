@@ -1,139 +1,107 @@
-# Sim;Logic
+# ![Sim;Logic](examples/assets/brand/sim-logic.svg)
 
-Sim;Logic helps you build interactive Rust applications without wiring up an
-ECS, window loop, input handling and renderer integration every time.
-You write ordinary Rust components and functions. Sim;Logic runs them;
-[Sim;Engine](https://github.com/lexawhatt/Sim-Engine) draws the result.
+**Sim;Logic** is a Rust library for interactive simulations, tools and games.
+Give an object a shape and a movement rule. Sim;Logic opens a window, reads
+input and advances your world. [Sim;Engine](https://github.com/lexawhatt/Sim-Engine)
+draws it. You can run the same rules in a test without a window or GPU.
 
-It is useful for simulations, tools and games. It is not a visual editor,
-a physics engine or a second renderer.
+[Start here](#quick-start) · [Installation](#install-the-published-version) · [Games](#gallery) · [Lessons](#interactive-lessons) · [All examples](examples/README.md) · [Handbook](DOCUMENTATION/README.md) · [Changelog](CHANGELOG.md)
 
-## What is included
+**Rust 1.95+** · **Linux / Vulkan tested** · **MIT or Apache-2.0**
 
-- One active World, typed components and resources, sequential Systems, and
-  deferred structural Commands.
-- Fixed-step simulation, interpolation, pause, time scaling and World replacement.
-- Keyboard and pointer input, scroll, cursor capture and headless input injection.
-- World-space 2D visuals; screen geometry, images, text, clipping and UI helpers.
-- A retained 3D bridge for host-built meshes, materials, lighting and textures.
-- Optional audio output, explicit resource limits and presentation diagnostics.
+## Gallery
 
-**Development branch 0.4.0-dev.1** requires the sibling Engine
-`../Sim-Engine` at `0.7.0-dev.1`. Use a single local Engine path for this
-checkout and direct dependencies. See [World views](DOCUMENTATION/rendering/World-Views.md)
-and [ordered input and runtime bindings](DOCUMENTATION/guides/Pointer-Input.md#delayed-input-and-aim).
-Run `cargo run --locked --example world_views` to try the new API.
+### Four playable games
 
-**Published Sim;Logic 0.3.0** uses registry **Sim;Engine 0.6.0**,
-pinned exactly. This update adds an opt-in
-[KWin/Wayland overlay](DOCUMENTATION/guides/Desktop-Overlay.md).
-The API is pre-1.0; minor releases may change it. See the
-[migration notes](CHANGELOG.md#migration-from-02).
+[Download the Linux arcade](https://github.com/lexawhatt/Sim-Logic/releases/download/v0.4.0/Sim-Logic-Arcade.zip)
+or [get the offline handbook](https://github.com/lexawhatt/Sim-Logic/releases/download/v0.4.0/Sim-Logic-Start.html).
+Extract the ZIP and run `./Play.sh`. Press **F2** for the selected game's guide.
+See the [release notes](https://github.com/lexawhatt/Sim-Logic/releases/tag/v0.4.0)
+for system requirements.
+
+| [Rift Surge](DOCUMENTATION/examples/Rift-Surge.md) · Rocket jumps and air control | [Breakshift](DOCUMENTATION/examples/Breakshift.md) · First-person demolition |
+| --- | --- |
+| [![Drones between the foundry landing pads](examples/assets/gallery/rift_surge.png)](DOCUMENTATION/examples/Rift-Surge.md) | [![A drill aimed at the workshop supports under the dispatch office](examples/assets/gallery/breakshift.png)](DOCUMENTATION/examples/Breakshift.md) |
+| **[Orbit Atlas](DOCUMENTATION/examples/Orbit-Atlas.md)** · Free flight and orbits | **[Borderlines](DOCUMENTATION/examples/Borderlines.md)** · Territory control |
+| [![Aurelia and its rings in the Vesper system](examples/assets/gallery/orbit_atlas.png)](DOCUMENTATION/examples/Orbit-Atlas.md) | [![Twelve sides expanding across the Meridian Coast](examples/assets/gallery/borderlines.png)](DOCUMENTATION/examples/Borderlines.md) |
+
+Open a screenshot for controls, source files and an experiment you can try.
+The [project catalog](examples/README.md#playable-games) lists all four launch commands.
+
+### Interactive lessons
+
+| [Orbital Crossing](DOCUMENTATION/examples/Moving-Ball.md) · Switch worlds | [Sun Court](DOCUMENTATION/examples/Rectangle-Room.md) · Test a move |
+| --- | --- |
+| [![A blue orb beneath a ringed planet](examples/assets/gallery/moving_ball.png)](DOCUMENTATION/examples/Moving-Ball.md) | [![A blue traveler in a sunlit terracotta courtyard](examples/assets/gallery/rectangle_room.png)](DOCUMENTATION/examples/Rectangle-Room.md) |
+| **[Firefly Grove](DOCUMENTATION/examples/Coin-Pickup.md)** · Collect coins | **[Motion Vectors](DOCUMENTATION/examples/Acceleration-Vectors.md)** · Trace an orbit |
+| [![A fox and gold coins in a forest clearing](examples/assets/gallery/coin_pickup.png)](DOCUMENTATION/examples/Coin-Pickup.md) | [![Velocity and acceleration on graph paper](examples/assets/gallery/acceleration_vectors.png)](DOCUMENTATION/examples/Acceleration-Vectors.md) |
+
+Each image comes from a running example. Open a lesson for controls, a small edit
+and a way to check what changed.
+
+## Quick start
+
+Run either command from the [Sim;Logic source directory](DOCUMENTATION/Getting-Started.md#use-the-development-branch).
+Cargo downloads Sim;Engine 0.7.0 on the first build.
+
+```sh
+cargo run --locked --example first_light
+cargo run --locked --no-default-features --example first_tick
+```
+
+In **First light**, steer the violet ball into the gold ring with WASD or
+the arrow keys. Close the window to finish. **First tick** runs in a terminal
+and prints `One tick: x = 0.08, y = 0.00`.
+
+**Starting a new project?** The [first lesson](DOCUMENTATION/Getting-Started.md)
+includes a complete Cargo manifest and one Rust file.
 
 ## Install the published version
 
-Rust **1.95 or newer** is required. Add Sim;Logic to your Cargo manifest:
+Add this to your application's `Cargo.toml` for a windowed application.
 
 ```toml
 [dependencies]
-sim-logic = "0.3.0"
+sim-logic = "0.4.0"
 ```
 
-The default `desktop` feature includes the window and GPU adapter. For a
-windowless application or test:
+For a terminal program or a test, use
+`sim-logic = { version = "0.4.0", default-features = false }` instead.
 
-```toml
-sim-logic = { version = "0.3.0", default-features = false }
-```
-
-The overlay example requires `features = ["text"]` and the documented KWin rules.
-Direct Engine dependencies must use registry `sim-engine = "=0.6.0"` too.
-
-| Optional feature | Adds |
-| --- | --- |
-| `fonts` | Engine's CPU font loading, shaping and rasterization. |
-| `headless-text` | Managed fonts and text preparation, without a GPU. Includes `fonts`. |
-| `text` | GPU text rendering. Includes `headless-text`, but not the desktop window host. |
-| `audio` | Single-source audio device output through Rodio. |
-| `easter-eggs` | The bundled Ferris `draw_crab` helper. |
-
-Keep default features for the stock desktop host; add `features = ["text"]`
-for labels. Font files belong to the application. On Linux, `audio` requires
-ALSA development files and `pkg-config` at build time.
+[Sim;Logic 0.4.0](https://crates.io/crates/sim-logic/0.4.0) pins
+[Sim;Engine 0.7.0](https://crates.io/crates/sim-engine/0.7.0) from crates.io.
+Most applications only need `sim_logic::prelude::*`. If you import Engine
+directly, use `sim-engine = { version = "=0.7.0", default-features = false }`.
+When upgrading from 0.3, read the [migration notes](CHANGELOG.md#runtime-changes-and-migration).
+[Choose features](DOCUMENTATION/Getting-Started.md#choose-the-feature-set) for
+text, audio, headless use and desktop rendering.
 
 ## A moving ball
 
-```rust,no_run
-use sim_logic::prelude::*;
+Open [first_light.rs](examples/first_light.rs). Change `SPEED` from `4.0` to
+`8.0` and run again. The ring is four units to the right, so the trip takes
+about half a second. Only the ball has a movement component. The two circles
+that make the ring stay where you placed them.
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Action { Up, Down, Left, Right }
-
-const MOVEMENT: DigitalAxis2d<Action> = DigitalAxis2d::new(
-    Action::Left, Action::Right, Action::Down, Action::Up,
-);
-
-fn main() -> LogicResult {
-    let mut app = Application::<Action>::new(AppConfig::default())?;
-    app.bind_wasd_and_arrows(MOVEMENT)?;
-
-    let camera = ActiveCamera2d::centered(32.0)?;
-    let ball = CircleVisual::new(1.0, Color::rgb8(68, 144, 255))?;
-    let movement = DigitalMovement2d::new(MOVEMENT, 8.0)?;
-    let initial = app.register_world("main", move |world| {
-        world.spawn(camera)?;
-        world.spawn((ball, movement))?;
-        Ok(())
-    })?;
-
-    app.add_digital_movement2d_system();
-    app.run(initial)?;
-    Ok(())
-}
-```
-
-WASD and arrows move the ball; closing the window exits. No key has hidden
-pause or quit behavior. The [getting-started guide](DOCUMENTATION/Getting-Started.md)
-tests the same movement without opening a window.
+Next, [add a second world](DOCUMENTATION/examples/Moving-Ball.md) or
+[measure movement one tick at a time](DOCUMENTATION/Getting-Started.md#a-complete-headless-program).
 
 ## Run the examples
 
-From this checkout:
-
-```bash
-cargo run --release --example moving_ball
-cargo run --release --example territory_wars
-cargo run --release --features text --example voxel_sandbox
-cargo run --release --features audio --example piano_roll
-```
-
-The larger examples keep their game rules outside the library:
-
-- [Twin Fields](DOCUMENTATION/examples/Voxel-Sandbox.md): two voxel worlds,
-  building, inventory and creative flight.
-- [Frontier](DOCUMENTATION/examples/Territory-Wars.md): territory conquest,
-  bots, camera navigation and a mechanics inspector.
-- [Piano roll](DOCUMENTATION/examples/Piano-Roll.md): editing, synthesis and
-  a switchable 2D/3D piano.
-- [Iron Maze](DOCUMENTATION/examples/Iron-Maze.md): a small 2.5D shooter.
+The [project catalog](examples/README.md) has a command and a first experiment for
+every example. For larger applications, explore [Iron Maze](DOCUMENTATION/examples/Iron-Maze.md),
+[Frontier](DOCUMENTATION/examples/Territory-Wars.md), [Piano roll](DOCUMENTATION/examples/Piano-Roll.md)
+and [Twin Fields](DOCUMENTATION/examples/Voxel-Sandbox.md).
 
 ## Learn more
 
-Start with the [documentation index](DOCUMENTATION/README.md) or generate the
-API reference with `cargo doc --all-features --no-deps --open`.
-[Release checks](DOCUMENTATION/internals/Releasing.md) describe how to validate
-the package. User-visible changes are in the [changelog](CHANGELOG.md).
-
-There is one window and one active World. Systems run sequentially. World
-factories are synchronous, without runtime payloads. There is no general
-widget/layout toolkit, model importer or automatic collision solver.
-[Runtime boundaries](DOCUMENTATION/guides/Runtime.md) and the rendering guides
-describe failure handling and supported paths. Desktop verification currently
-covers Linux/Vulkan; Windows has not been qualified by Sim;Logic.
+- [Handbook](DOCUMENTATION/README.md) · Find a recipe by task.
+- [How one frame works](DOCUMENTATION/guides/Runtime.md) · Follow input, simulation, world changes and drawing.
+- [Code map](DOCUMENTATION/internals/Code-Layout.md) · Find the implementation.
+- [Verification](DOCUMENTATION/internals/Releasing.md) · Check examples, features and the package.
 
 ## License
 
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
-option. Bundled third-party assets retain their own
-[font](tests/assets/text/README.md) and
-[Ferris](src/rendering/easter_eggs/assets/README.md) notices.
+Choose [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The bundled
+[font](tests/assets/text/README.md) and [Ferris](src/rendering/easter_eggs/assets/README.md)
+have their own notices.

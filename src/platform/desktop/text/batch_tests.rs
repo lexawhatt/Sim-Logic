@@ -99,7 +99,15 @@ fn glyph_groups_preserve_order_boundaries_and_bounded_placement_count() -> Logic
         }
     }
     assert_eq!(groups, [256, 1, 1, 1, 2, 1, 1]);
-    assert_eq!(expanded, snapshot.screen_draws());
+    // Two labels are deliberately empty or hidden. They still separate the
+    // visible groups, but do not appear in the executable plan.
+    let visible = snapshot
+        .screen_draws()
+        .iter()
+        .copied()
+        .filter(|draw| !matches!(draw, ScreenDraw::Text { index: 262 | 263 }))
+        .collect::<Vec<_>>();
+    assert_eq!(expanded, visible);
     assert!(
         draw_plan::draws(snapshot, false).all(|draw| matches!(draw, Ok(DesktopDraw::Single(_))))
     );

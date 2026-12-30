@@ -122,7 +122,60 @@ pub fn validate_text_events(events: &[TextEvent]) -> Result<(), TextInputError> 
 }
 
 #[derive(Default, Resource)]
-pub(crate) struct TextFrameState(pub Vec<TextEvent>, pub Vec<super::InputEvent>);
+pub(crate) struct TextFrameState {
+    pub(super) resumed_keys: Option<[bool; super::SUPPORTED_PHYSICAL_KEY_COUNT]>,
+    text: Vec<TextEvent>,
+    physical: Vec<super::InputEvent>,
+    quiet_frames: u8,
+}
+
+impl TextFrameState {
+    pub(crate) fn clear(&mut self) {
+        // Drop strings immediately. Keep event storage warm across typical
+        // bursts, but release exceptional high-water marks after sustained
+        // low usage. Capacity only affects performance, never admission.
+        const QUIET_LIMIT: usize = 32;
+        if self.text.len() <= QUIET_LIMIT && self.physical.len() <= QUIET_LIMIT {
+            self.quiet_frames += 1;
+        } else {
+            self.quiet_frames = 0;
+        }
+        self.text.clear();
+        self.physical.clear();
+        self.resumed_keys = None;
+        if self.quiet_frames == 120 {
+            self.quiet_frames = 0;
+            if self.physical.capacity() > 256 {
+                self.physical.shrink_to(QUIET_LIMIT);
+            }
+            if self.text.capacity() > 256 {
+                self.text.shrink_to(QUIET_LIMIT);
+            }
+        }
+    }
+
+    pub(super) fn fill(&mut self, events: &[super::InputEvent], text: &[TextEvent]) {
+        use super::InputEvent;
+        debug_assert!(self.text.is_empty() && self.physical.is_empty());
+        if events.iter().any(|event| {
+            matches!(
+                event,
+                InputEvent::FocusLost | InputEvent::InteractionChanged
+            )
+        }) {
+            self.text.push(TextEvent::Cancel);
+            self.physical.extend(
+                events
+                    .iter()
+                    .copied()
+                    .filter(|event| !matches!(event, InputEvent::Text { .. })),
+            );
+        } else {
+            self.text.extend_from_slice(text);
+            self.physical.extend_from_slice(events);
+        }
+    }
+}
 
 /// One occurrence in the shared physical/semantic source order.
 #[derive(Debug)]
@@ -160,27 +213,39 @@ pub struct FrameText<'w> {
     state: Res<'w, TextFrameState>,
 }
 impl FrameText<'_> {
+    /// True for the first FrameUpdate after a skipped or interrupted stage
+    /// or a World replacement. Clear old preedit and caret state before reading
+    /// current events. No missed text is replayed and no extra cancellation
+    /// consumes the current event budget. False outside FrameUpdate.
+    pub fn delivery_interrupted(&self) -> bool {
+        self.state.resumed_keys.is_some()
+    }
+
+    pub(super) fn resumed_keys(&self) -> Option<&[bool; super::SUPPORTED_PHYSICAL_KEY_COUNT]> {
+        self.state.resumed_keys.as_ref()
+    }
+
     /// Iterates physical and text events in source order. If no text markers
     /// were supplied, text follows all physical events. Use this single stream
     /// for same-frame open/type/close routing instead of a second raw dispatch.
     pub fn ordered(&self) -> impl Iterator<Item = EditorEvent<'_>> {
         let marked = self
             .state
-            .1
+            .physical
             .iter()
             .any(|e| matches!(e, super::InputEvent::Text { .. }));
         self.state
-            .1
+            .physical
             .iter()
             .filter_map(|event| match event {
                 super::InputEvent::Text { index } => {
-                    self.state.0.get(*index).map(EditorEvent::Text)
+                    self.state.text.get(*index).map(EditorEvent::Text)
                 }
                 other => Some(EditorEvent::Physical(*other)),
             })
             .chain(
                 self.state
-                    .0
+                    .text
                     .iter()
                     .filter(move |_| !marked)
                     .map(EditorEvent::Text),
@@ -189,6 +254,45 @@ impl FrameText<'_> {
 
     /// Ordered committed text, composition updates, editing commands and cancellations.
     pub fn events(&self) -> &[TextEvent] {
-        &self.state.0
+        &self.state.text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::InputEvent;
+
+    #[test]
+    fn large_batches_drop_strings_reuse_slots_and_release_idle_capacity() {
+        let mut frame = TextFrameState::default();
+        let text = vec![TextEvent::Commit("x".repeat(64)); 1024];
+        let markers: Vec<_> = (0..1024).map(|index| InputEvent::Text { index }).collect();
+        assert!(validate_text_events(&text).is_ok());
+        frame.fill(&markers, &text);
+        let capacities = (frame.text.capacity(), frame.physical.capacity());
+        frame.clear();
+        assert!(frame.text.is_empty() && frame.physical.is_empty());
+        frame.fill(&markers, &text);
+        assert_eq!(frame.text, text);
+        assert_eq!(
+            (frame.text.capacity(), frame.physical.capacity()),
+            capacities
+        );
+        frame.clear();
+        frame.fill(
+            &[InputEvent::Text { index: 0 }, InputEvent::FocusLost],
+            &text[..1],
+        );
+        assert_eq!(frame.text, [TextEvent::Cancel]);
+        assert_eq!(frame.physical, [InputEvent::FocusLost]);
+        for _ in 0..120 {
+            frame.clear();
+        }
+        assert!(frame.text.capacity() < capacities.0);
+        assert!(frame.physical.capacity() < capacities.1);
+        frame.fill(&markers, &text);
+        assert_eq!(frame.physical, markers);
+        assert_eq!(frame.text, text);
     }
 }

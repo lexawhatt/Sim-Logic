@@ -232,27 +232,32 @@ impl TextureVisual3d {
         self.tint
     }
     /// Selects nearest or linear filtering without changing shared pixels.
+    #[must_use = "this builder returns an updated value"]
     pub fn with_filter(mut self, filter: ImageFilter) -> Self {
         self.filter = filter;
         self
     }
     /// Requests a complete Engine-generated mip chain rather than mip zero only.
     /// Ordinary mip averaging does not preserve Mask alpha-test coverage.
+    #[must_use = "this builder returns an updated value"]
     pub fn with_mipmaps(mut self, enabled: bool) -> Self {
         self.mipmaps = enabled;
         self
     }
     /// Selects clamp or hardware repetition of this complete independent image.
+    #[must_use = "this builder returns an updated value"]
     pub fn with_address_mode(mut self, address: TextureAddressMode3d) -> Self {
         self.address = address;
         self
     }
     /// Selects an Engine-validated affine UV transform, including signed scales.
+    #[must_use = "this builder returns an updated value"]
     pub fn with_uv_transform(mut self, transform: TextureUvTransform3d) -> Self {
         self.transform = transform;
         self
     }
     /// Replaces the pixel snapshot, preserving independent sampling and tint.
+    #[must_use = "this builder returns an updated value"]
     pub fn with_asset(mut self, asset: TextureAsset3d) -> Self {
         self.asset = asset;
         self

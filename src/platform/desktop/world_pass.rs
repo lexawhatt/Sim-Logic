@@ -7,6 +7,8 @@ use std::{error::Error, fmt, ops::RangeInclusive};
 /// Borrowed for one callback. Both references describe the same active World.
 /// There is no mutable runner, renderer, window or present handle here.
 pub struct DesktopSnapshot<'a, A: Action> {
+    /// Index of the logical frame which published this snapshot.
+    pub frame_index: u64,
     /// Canonical components and resources after both update stages.
     pub runner: &'a HeadlessRunner<A>,
     /// Resolved visuals, generation, primary camera and interpolation alpha.
@@ -53,7 +55,10 @@ pub(super) struct View {
 pub struct WorldPass {
     pub(super) camera: Camera2d,
     pub(super) geometry: Scene,
-    pub(super) views: Vec<View>,
+    // Only the active prefix is executable. Inactive slots keep bounded
+    // boundary storage between frames, including temporary view omissions.
+    slots: Vec<View>,
+    active: usize,
     pub(super) target_limit: usize,
     viewport: LogicalViewport,
 }
@@ -62,6 +67,7 @@ impl WorldPass {
     pub(super) fn new(
         frame: &ExtractedFrame,
         viewport: LogicalViewport,
+        previous: Option<Self>,
     ) -> Result<Self, sim_engine::SceneError> {
         let budget = frame
             .world_scene()
@@ -70,7 +76,8 @@ impl WorldPass {
         Ok(Self {
             camera: frame.camera(),
             geometry: Scene::with_budget(Color::TRANSPARENT, budget)?,
-            views: Vec::new(),
+            slots: previous.map(|pass| pass.slots).unwrap_or_default(),
+            active: 0,
             target_limit: 64 << 20,
             viewport,
         })
@@ -140,6 +147,10 @@ impl WorldPass {
     ) -> Result<(), ViewError> {
         self.push(camera, None, layers, vertices)
     }
+    pub(super) fn views(&self) -> &[View] {
+        &self.slots[..self.active]
+    }
+
     fn push(
         &mut self,
         camera: Camera2d,
@@ -147,7 +158,7 @@ impl WorldPass {
         layers: RangeInclusive<Layer>,
         vertices: &[ImageVertex2d],
     ) -> Result<(), ViewError> {
-        if self.views.len() >= 2 {
+        if self.active >= 2 {
             return Err(ViewError::Limit);
         }
         if layers.is_empty() {
@@ -156,20 +167,27 @@ impl WorldPass {
         if !(3..=sim_engine::TexturedPolygon2d::MAX_VERTICES).contains(&vertices.len()) {
             return Err(ViewError::Boundary);
         }
-        self.views
-            .try_reserve(1)
-            .map_err(|_| ViewError::Allocation)?;
-        let mut boundary = Vec::new();
-        boundary
+        if self.active == self.slots.len() {
+            self.slots
+                .try_reserve_exact(1)
+                .map_err(|_| ViewError::Allocation)?;
+            self.slots.push(View {
+                camera,
+                viewport,
+                layers: layers.clone(),
+                vertices: Vec::new(),
+            });
+        }
+        let slot = &mut self.slots[self.active];
+        slot.vertices.clear();
+        slot.vertices
             .try_reserve_exact(vertices.len())
             .map_err(|_| ViewError::Allocation)?;
-        boundary.extend_from_slice(vertices);
-        self.views.push(View {
-            camera,
-            viewport,
-            layers,
-            vertices: boundary,
-        });
+        slot.vertices.extend_from_slice(vertices);
+        slot.camera = camera;
+        slot.viewport = viewport;
+        slot.layers = layers;
+        self.active += 1;
         Ok(())
     }
 }
@@ -180,6 +198,12 @@ pub(super) type Prepare<A> =
 /// Retained resources and work for the latest completed 2D composition.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct WorldPassReport {
+    /// Index of the completed composition's logical frame, absent before the first.
+    pub frame_index: Option<u64>,
+    /// World which supplied all cameras and sprites for that frame.
+    pub generation: Option<crate::identity::WorldGeneration>,
+    /// Whether the surface drew this composition. A skipped surface is false.
+    pub presented: bool,
     /// Number of submitted World sprite runs for the primary camera.
     pub sprite_batches: usize,
     /// Instance data sent to the renderer, excluding immutable atlas pixels.
@@ -187,6 +211,7 @@ pub struct WorldPassReport {
     /// Immutable atlas textures newly created this frame, including shared HUD images.
     pub texture_uploads: usize,
     /// Number of secondary targets included in the main composition.
+    /// These are always the first `views` requests in insertion order.
     pub views: usize,
     /// Requested secondary views skipped due to a budget limit.
     pub omitted_views: usize,
@@ -194,4 +219,62 @@ pub struct WorldPassReport {
     pub target_bytes: usize,
     /// Physical width and height per active target, or None with no views.
     pub target_size: Option<(u32, u32)>,
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "world_pass_gpu.rs"]
+pub(super) mod gpu;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prelude::*;
+
+    #[test]
+    fn warmed_view_slots_reuse_boundaries_without_replaying_old_requests() -> LogicResult {
+        let mut app = Application::<u8>::new(AppConfig::default())?;
+        let camera = ActiveCamera2d::centered(1.0)?;
+        let world = app.register_world("camera", move |world| {
+            world.spawn(camera)?;
+            Ok(())
+        })?;
+        let runner = app.build_headless(world)?;
+        let snapshot = runner.extracted_frame().ok_or("snapshot")?;
+        let viewport = LogicalViewport::new(64.0, 64.0)?;
+        let region = LogicalViewportRegion::new(LogicalScreenPosition::new(0.0, 0.0), viewport)?;
+        let mut pass = WorldPass::new(snapshot, viewport, None)?;
+        let other = Camera2d::new(Vec2::splat(4.0), 2.0)?;
+        pass.set_camera(other);
+        pass.set_target_limit(0);
+        pass.geometry()
+            .try_line(Vec2::ZERO, Vec2::splat(8.0), 1.0, Color::WHITE)?;
+        for _ in 0..2 {
+            pass.add_view(other, region, Layer::BACKGROUND..=Layer::FOREGROUND)?;
+        }
+        assert_eq!(
+            pass.add_view(other, region, Layer::DEFAULT..=Layer::DEFAULT),
+            Err(ViewError::Limit)
+        );
+        let addresses = [
+            pass.views()[0].vertices.as_ptr(),
+            pass.views()[1].vertices.as_ptr(),
+        ];
+        for count in [0, 1, 2] {
+            pass = WorldPass::new(snapshot, viewport, Some(pass))?;
+            assert_eq!(pass.camera, snapshot.camera());
+            assert_eq!(pass.target_limit, 64 << 20);
+            assert_eq!(pass.geometry().command_count(), 0);
+            assert!(pass.views().is_empty());
+            for _ in 0..count {
+                pass.add_view(snapshot.camera(), region, Layer::DEFAULT..=Layer::DEFAULT)?;
+            }
+            assert_eq!(pass.views().len(), count);
+            for (i, view) in pass.views().iter().enumerate() {
+                assert_eq!(view.vertices.as_ptr(), addresses[i]);
+                assert_eq!(view.camera, snapshot.camera());
+                assert_eq!(view.layers, Layer::DEFAULT..=Layer::DEFAULT);
+            }
+        }
+        Ok(())
+    }
 }

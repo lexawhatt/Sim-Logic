@@ -71,8 +71,8 @@ fn custom_public_budget_admits_ten_thousand_plus_and_keeps_last_complete_frame()
         COUNT
     );
     let viewport = LogicalViewport::new(800.0, 600.0)?;
-    let FrameOutcome::Advanced(rejected) =
-        runner.advance_frame(FrameRequest::new(Duration::ZERO, &[], viewport))
+    let (FrameOutcome::Advanced(rejected), snapshot) =
+        runner.advance_frame_with_snapshot(FrameRequest::new(Duration::ZERO, &[], viewport))
     else {
         return Err("frame rejected before extraction".into());
     };
@@ -86,15 +86,20 @@ fn custom_public_budget_admits_ten_thousand_plus_and_keeps_last_complete_frame()
             }
         )))
     ));
+    assert!(snapshot.is_none());
     let retained = runner.extracted_frame().unwrap();
     assert_eq!(retained.world_generation(), generation);
     assert_eq!(retained.screen_primitives().count(), COUNT);
-    let FrameOutcome::Advanced(recovered) =
-        runner.advance_frame(FrameRequest::new(Duration::ZERO, &[], viewport))
+    let (FrameOutcome::Advanced(recovered), snapshot) =
+        runner.advance_frame_with_snapshot(FrameRequest::new(Duration::ZERO, &[], viewport))
     else {
         return Err("recovery rejected".into());
     };
     assert!(recovered.failure().is_none());
+    assert_eq!(
+        snapshot.ok_or("no fresh snapshot")?.world_generation(),
+        generation
+    );
     assert_eq!(
         runner
             .extracted_frame()

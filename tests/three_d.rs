@@ -218,7 +218,7 @@ fn view_switch_samples_same_entity_and_frame_updated_geometry() -> LogicResult {
     })?;
     let mut runner = app.build_headless(world)?;
     let source = snapshot(&runner)?.resolved_cuboids()[0].source();
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[InputEvent::key(
@@ -227,7 +227,7 @@ fn view_switch_samples_same_entity_and_frame_updated_geometry() -> LogicResult {
         )],
     )?;
     assert!(snapshot(&runner)?.three_d().is_none());
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[InputEvent::key(
@@ -269,7 +269,7 @@ fn failed_candidate_3d_does_not_publish_over_active_view() -> LogicResult {
     let mut runner = app.build_headless(initial)?;
     let generation = runner.world_generation();
     let source = snapshot(&runner)?.resolved_cuboids()[0].source();
-    advance(
+    let _ = advance(
         &mut runner,
         Duration::ZERO,
         &[InputEvent::key(

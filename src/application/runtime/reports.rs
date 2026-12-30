@@ -10,7 +10,7 @@ use crate::{
     component::ComponentApprovalError,
     identity::{WorldFactoryId, WorldGeneration},
     input::{InputCollectionError, InputEvent},
-    system::{Stage, SystemRunFailure, SystemSetupError},
+    system::{Stage, SystemLocation, SystemRunFailure, SystemSetupError},
     time::{DroppedFixedTime, FixedFramePlan, TimeAdvanceError},
     transition::{ConvergentTransitionWarning, TransitionRejection},
     world::WorldBuildError,
@@ -45,6 +45,7 @@ impl<'a> FrameRequest<'a> {
     /// Associates mouse edges with the last primary camera actually displayed.
     /// A stale World generation is ignored. Omit this after a clear or before
     /// first presentation. A skipped submission does not replace the camera.
+    #[must_use]
     pub const fn with_presented_camera(
         mut self,
         world: WorldGeneration,
@@ -62,6 +63,7 @@ impl<'a> FrameRequest<'a> {
 
     /// Adds ordered semantic text input. Validation is atomic with the frame.
     /// Focus loss discards the batch and delivers a single Cancel instead.
+    #[must_use]
     pub const fn with_text(mut self, text: &'a [crate::input::TextEvent]) -> Self {
         self.text = text;
         self
@@ -139,7 +141,7 @@ pub enum CandidateFailure {
     Components(ComponentApprovalError),
     /// The registered factory rejected candidate construction.
     Factory(WorldBuildError),
-    /// A managed System used a forbidden Bevy access path.
+    /// A System has invalid parameters, forbidden access or unmet World requirements.
     SystemSetup(SystemSetupError),
     /// Candidate Startup could not run.
     StartupSystem(SystemRunFailure),
@@ -210,6 +212,8 @@ pub enum RunnerBuildError {
     MissingApplicationResource {
         /// Rust type name used only for diagnostics.
         resource: &'static str,
+        /// First registration requiring this type, including its World scope.
+        location: SystemLocation,
         /// Stage containing the first registered requirement.
         stage: Stage,
         /// Rust System type name used only for diagnostics.
@@ -233,12 +237,10 @@ impl fmt::Display for RunnerBuildError {
                 "failed to reserve lifecycle trace capacity of {limit} records"
             ),
             Self::MissingApplicationResource {
-                resource,
-                stage,
-                system,
+                resource, location, ..
             } => write!(
                 formatter,
-                "{stage:?} System `{system}` requests unregistered Application Resource `{resource}`"
+                "{location} requests unregistered Application Resource `{resource}`"
             ),
             Self::ApplicationResourceInvariant => formatter
                 .write_str("Application Resource staging failed a private runtime invariant"),
@@ -391,10 +393,27 @@ impl Error for FrameFailure {
     }
 }
 
+/// Whether FrameUpdate received this frame's input and reached its barrier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameUpdateStatus {
+    /// The stage ran to completion. Structural commit or extraction can still fail.
+    Completed,
+    /// The stage began, but an error may have prevented delivery to later Systems.
+    Interrupted,
+    /// A FixedUpdate transition request stopped delivery, even if rejected.
+    SkippedForTransition,
+    /// A FixedUpdate exit request took priority over any transitions.
+    SkippedForExit,
+    /// A failure prevented the stage from starting.
+    SkippedForFailure,
+}
+
 /// Diagnostics for a completed application frame.
+#[must_use = "check failures, transition and publication before using a frame"]
 #[derive(Debug)]
 pub struct LogicFrameReport {
     pub(super) frame_index: u64,
+    pub(super) frame_update: FrameUpdateStatus,
     pub(super) timing: FixedFramePlan,
     pub(super) fixed_ticks_attempted: u32,
     pub(super) spawned: usize,
@@ -413,6 +432,12 @@ impl LogicFrameReport {
         self.frame_index
     }
 
+    /// Returns the delivery status of FrameUpdate, including a skipped or
+    /// interrupted stage. Undelivered frame edges and text are never replayed.
+    pub const fn frame_update(&self) -> FrameUpdateStatus {
+        self.frame_update
+    }
+
     /// Returns bounded fixed-work planning and catch-up drops.
     pub const fn timing(&self) -> FixedFramePlan {
         self.timing
@@ -423,12 +448,14 @@ impl LogicFrameReport {
         self.fixed_ticks_attempted
     }
 
-    /// Returns managed entities spawned by committed stage batches.
+    /// Returns managed entities spawned by committed FixedUpdate and FrameUpdate
+    /// batches. Excludes candidate construction, Startup and World retirement.
     pub const fn spawned(&self) -> usize {
         self.spawned
     }
 
-    /// Returns managed entities despawned by committed stage batches.
+    /// Returns managed entities despawned by committed FixedUpdate and FrameUpdate
+    /// batches. Excludes candidate construction, Startup and World retirement.
     pub const fn despawned(&self) -> usize {
         self.despawned
     }
@@ -474,6 +501,7 @@ impl LogicFrameReport {
     clippy::large_enum_variant,
     reason = "keeping the hot-path frame report inline avoids one allocation per frame"
 )]
+#[must_use = "handle rejection and inspect the accepted frame report"]
 pub enum FrameOutcome {
     /// BeginFrame rejected all inputs before canonical runtime state changed.
     Rejected(BeginFrameRejection),

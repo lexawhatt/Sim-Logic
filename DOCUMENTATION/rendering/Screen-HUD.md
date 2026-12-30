@@ -2,23 +2,37 @@
 
 [Documentation](../README.md) / Rendering
 
-A heads-up display, or HUD, is information drawn over the scene without moving
-with its camera. Screen visuals include rectangles, circles, lines and open
-styled paths, with shared ordering and clipping. Pointer-button and keyboard
-focus helpers connect them to application policy; this is not a general layout
-or widget toolkit. Start with `ScreenRectangleVisual` for a status panel,
-progress bar or pause indicator.
-
-Try the complete [screen_hud example](../../examples/screen_hud/main.rs):
+Keep a progress bar in the corner while the camera follows a moving body.
+This kind of screen overlay is called a heads-up display (HUD). From the
+[development checkout](../Getting-Started.md#use-the-development-branch),
+run the following with the default `desktop` feature.
 
 ```bash
-cargo run --release --example screen_hud
+cargo run --locked --example screen_hud
 ```
 
-The camera follows a moving body while the panel stays on screen. Space
-pauses or resumes motion; the status strip changes from green to amber. The
-blue bar tracks simulation progress, while the small light keeps pulsing
-during pause. Resize the window to see the panel reposition. Escape exits.
+Press Space. The body and blue progress bar stop, the status strip turns
+amber and the small light keeps pulsing. Resize the window while paused.
+The panel stays near the right edge. Space resumes motion and Escape exits.
+
+Open [game.rs](../../examples/screen_hud/game.rs) and compare two functions.
+
+- `advance_progress` uses `FixedTime`. It advances the progress clock once per
+  simulation tick, so pausing stops the bar.
+- `update_hud` uses `FrameTime` for the pulsing light and `FrameViewport` for
+  layout. It runs even when no simulation tick is due.
+
+Change `PROGRESS_PERIOD_SECONDS` from `6.0` to `3.0`. The bar should fill
+twice as fast while the light keeps the same rhythm. A valid rectangle needs
+positive dimensions. The example keeps at least one pixel of fill. To show a
+completely empty bar, [hide the fill](#updating-and-hiding-it).
+
+Start with [one rectangle](#lay-out-a-panel-during-pause), then add an
+[image](Screen-Images.md), a [label](Text.md) or a
+[clickable button](#buttons-and-local-input-ownership). For graphs and
+gauges try [lines, circles and paths](#rounded-cards-animated-vectors-and-clips).
+For a panel in its own transparent window, use the
+[desktop overlay guide](../guides/Desktop-Overlay.md).
 
 ## Coordinates and ownership
 
@@ -35,9 +49,11 @@ World visuals, but their geometry remains independent.
 
 ## Lay out a panel during pause
 
-This complete headless example positions a panel 16 logical pixels from the
-right edge. It intentionally pauses fixed simulation before the frame to
-verify that presentation layout still runs:
+Use the [headless setup](../Getting-Started.md#use-the-development-branch)
+with defaults disabled. Place a 220-pixel panel 16 logical pixels from the
+right edge. At a window width of 800, its left edge belongs at
+`800 - 220 - 16 = 564`. Pausing before the frame lets us check that layout
+still runs.
 
 ```rust
 use std::time::Duration;
@@ -114,17 +130,23 @@ strictly larger far bounds in both axes; floating-point precision can make an
 extremely tiny size invalid at an extremely large position. Negative or
 offscreen positions are allowed and are not clamped by the component.
 
-A zero-width progress bar is therefore not a valid rectangle. Hide an empty
-bar by removing its visual through Commands, or disable a dedicated bar entity
-and enable it later. Disabling affects the whole entity, including any other
-components it owns. Commands follow the ordinary stage barrier rules.
+To hide an empty progress bar while keeping its geometry, call
+`set_clip(ScreenClip::Empty)` on the fill. Restore its previous clip when the
+value rises. For a bar with no previous clipping that is
+`ScreenClip::Unclipped`. This preserves the rectangle's last valid size.
+You can also remove its visual through Commands, or disable a dedicated bar
+entity and enable it later. Disabling affects the whole entity, including any
+other components it owns. Commands follow the ordinary stage barrier rules.
 
 ## Drawing order and limits
 
 All screen rectangles draw above all World visuals, even if a World primitive
 has a higher layer. Within the screen scene, layer, draw-order depth, and
 stable source identity determine order. Without screen images, an empty screen
-scene adds no extra render pass; a nonempty one follows the World pass.
+scene adds no extra render pass. A visible one follows the World pass.
+A geometry run containing only `ScreenClip::Empty` sources submits no commands
+and therefore needs no pass in Prepared, Streaming or Compact mode. The source
+entities still count against their CPU extraction limits.
 [Images](Screen-Images.md) share this ordering and can split rectangles into
 several contiguous runs, with an image source between runs.
 
@@ -132,7 +154,9 @@ The default limit is 256 screen rectangles. `RenderLimits` exposes
 `with_max_screen_rectangles` and `with_screen_scene_budget` for changing the
 source count and screen-scene work limits before startup. Desktop
 `FrameLimits` also bound the combined presentation. Increasing only one limit
-does not bypass the others.
+does not bypass the others. See
+[one image and two labels](Text.md#combine-image-and-label-budgets) for an
+example that configures independent limits without overwriting earlier ones.
 
 `SceneBudget`, `SceneBudgetResource`, `SceneError`, `Stroke` and the stroke style
 argument types are exported by `sim_logic` and its prelude. No direct Engine
@@ -214,8 +238,9 @@ if it belonged to a replacement World.
 
 World and screen extraction publish together. If either fails, no half-new
 snapshot is published. Headless code can inspect
-`ExtractedFrame::resolved_screen_rectangles()` and should check its World
-generation as it would for any other snapshot.
+`ExtractedFrame::resolved_screen_rectangles()` using
+[the snapshot published by this call](../guides/Runtime.md#drawing-and-diagnosing-failures).
+A retained snapshot can have the same World generation as the failed frame.
 
 ## Buttons and local input ownership
 
@@ -231,7 +256,11 @@ pressed target. `T` can be a small application enum or a generation-qualified
 `LogicEntity`. Construct it with `PointerButton::new(MouseButton::Left)` and
 feed the complete `FrameInput::edges()` stream once, in order:
 
-```rust,ignore
+```rust,no_run
+# use sim_logic::prelude::*;
+# fn route(input: FrameInput<u8>, button: &mut PointerButton<u8>,
+#          pick_eligible_button: impl Fn(Option<PointerSample>) -> Option<u8>) {
+let _ = button.begin_frame(&input);
 for edge in input.edges() {
     // Pick the top eligible target at edge.pointer(), not input.pointer().
     let hit = pick_eligible_button(edge.pointer());
@@ -243,6 +272,7 @@ for edge in input.edges() {
         // This central router may forward the edge to application/game controls.
     }
 }
+# }
 ```
 
 A known press inside captures the target. An ordinary release over that same
@@ -266,11 +296,18 @@ frame and fixed copies. Replaying a complete pair can produce another click.
 Those queued intents are your application's ordinary data or commands. Saving
 a `PointerButtonEvent` does not extend its transition token's runtime lifetime.
 
-Keep controllers in World-local Resources that are rebuilt on replacement.
-An application-owned controller needs explicit cancellation when targets change
-worlds, generation-qualified IDs, and continued delivery of release events.
-Saving a controller inside an inactive game region can miss releases. Persist
-game data between regions, not unfinished UI interactions.
+Prefer a World-local controller. A fixed transition attempt skips FrameUpdate
+even when the old World stays active. The next delivered edge carries a new
+delivery identity, so a lost release cannot turn the next gesture into a click.
+Interrupted FrameUpdate and World replacement also break continuity.
+`begin_frame(&input)` clears obsolete capture even on an empty frame and
+returns the old target for cleanup. `process` checks the same boundary on each
+edge. Neither operation replays missed input. An explicit `cancel()` still
+claims an old release, and a fresh press starts a new gesture.
+
+See the [gesture lifetime tests](../../tests/pointer_button/lifetime.rs) for
+failed and conflicting transitions, focus loss, replacement and a genuine
+click after recovery.
 
 Run the [ui_buttons example](../../examples/ui_buttons/main.rs):
 
@@ -310,8 +347,9 @@ Clips use the same top-left/downward logical pixels as hit testing. They stay
 fixed when content moves or images rotate. To nest scopes, explicitly intersect
 them and assign the result to their content:
 
-```rust
+```rust,no_run
 use sim_logic::prelude::*;
+
 fn content_clip() -> LogicResult<ScreenClip> {
     let panel = ScreenClip::new(
         LogicalScreenPosition::new(20.0, 20.0), LogicalScreenVector::new(400.0, 300.0),
@@ -353,7 +391,7 @@ Use one `ScreenPolylineVisual` per open curve instead of spawning one line per
 segment. Engine joins the segments and continues dash phase through the path;
 only its two endpoints receive caps. A two-point path is also a styled line:
 
-```rust
+```rust,no_run
 use sim_logic::prelude::*;
 
 fn curve() -> LogicResult<ScreenPolylineVisual> {
