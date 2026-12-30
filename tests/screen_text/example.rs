@@ -60,13 +60,13 @@ fn actual_example_initial_content_and_counter_pause_resume_use_public_input() ->
         frame
             .resolved_screen_texts()
             .iter()
-            .any(|label| label.text() == "Hello, world!  Привет, мир!")
+            .any(|label| label.text() == "Hello, world!  24 °C")
     );
     assert!(
         frame
             .resolved_screen_texts()
             .iter()
-            .any(|label| label.text() == "Нормальный текст. Наконец-то.")
+            .any(|label| label.text() == "Text in motion")
     );
     assert_eq!(counter(&runner)?, "0 seconds");
 
@@ -146,7 +146,7 @@ fn actual_example_enter_replaces_world_and_keeps_font_registrations() -> LogicRe
         frame
             .resolved_screen_texts()
             .iter()
-            .any(|label| label.text() == "Новый World. Тот же шрифт.")
+            .any(|label| label.text() == "New world, same fonts")
     );
     assert!(
         frame

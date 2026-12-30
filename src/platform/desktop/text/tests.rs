@@ -278,7 +278,7 @@ fn dpi_layout_selection_borrows_matching_line_and_rebuilds_only_an_exact_new_sty
         .unwrap();
     let visual = ScreenTextVisual::new(
         font.clone(),
-        "AV ffi Привет",
+        "AV ffi \u{0410}\u{0411}\u{0412}\u{0430}\u{0431}\u{0432}",
         sim_engine::LogicalScreenPosition::new(0.0, 40.0),
     )
     .unwrap();

@@ -42,7 +42,7 @@ fn unicode_order_once_and_atomic_rejection() -> LogicResult {
     let mut runner = runner()?;
     let viewport = LogicalViewport::new(320.0, 240.0)?;
     let text = [
-        TextEvent::Commit("Привет".into()),
+        TextEvent::Commit("\u{0410}\u{0411}\u{0412}\u{0430}\u{0431}\u{0432}".into()),
         TextEvent::Paste(" Latin".into()),
     ];
     let physical = [
@@ -59,7 +59,7 @@ fn unicode_order_once_and_atomic_rejection() -> LogicResult {
     assert_eq!(seen.text, text);
     assert_eq!(seen.order, ["physical", "text", "physical", "text"]);
     let invalid = [TextEvent::Preedit {
-        text: "я".into(),
+        text: "\u{044F}".into(),
         selection: Some((1, 2)),
     }];
     assert!(matches!(
@@ -86,9 +86,9 @@ fn focus_loss_discards_commits_and_limits_are_exact() -> LogicResult {
     );
     assert!(matches!(result, FrameOutcome::Advanced(ref report) if report.failure().is_none()));
     assert_eq!(runner.resource::<Seen>().unwrap().text, [TextEvent::Cancel]);
-    assert!(validate_text_events(&[TextEvent::Paste("я".repeat(8192))]).is_ok());
+    assert!(validate_text_events(&[TextEvent::Paste("\u{044F}".repeat(8192))]).is_ok());
     assert_eq!(
-        validate_text_events(&[TextEvent::Paste("я".repeat(8193))]),
+        validate_text_events(&[TextEvent::Paste("\u{044F}".repeat(8193))]),
         Err(TextInputError::LimitExceeded)
     );
     assert!(validate_text_events(&vec![TextEvent::Commit("a".repeat(16384)); 4]).is_ok());
@@ -225,7 +225,7 @@ fn same_frame_open_type_close_does_not_dispatch_note_keys_to_gameplay() -> Logic
     })?;
     let mut runner = app.build_headless(world)?;
     let text = [
-        TextEvent::Commit("Русский N/J/V".into()),
+        TextEvent::Commit("Notes — N/J/V".into()),
         TextEvent::Commit("discard".into()),
     ];
     let events = [
@@ -242,7 +242,7 @@ fn same_frame_open_type_close_does_not_dispatch_note_keys_to_gameplay() -> Logic
     );
     assert!(matches!(result, FrameOutcome::Advanced(ref report) if report.failure().is_none()));
     let editor = runner.resource::<Editor>().unwrap();
-    assert_eq!(editor.note, "Русский N/J/V");
+    assert_eq!(editor.note, "Notes — N/J/V");
     assert_eq!(editor.gameplay, 0);
     Ok(())
 }

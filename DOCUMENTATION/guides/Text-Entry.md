@@ -153,7 +153,7 @@ state changes on the frame thread.
 The [preview code](../../examples/text_entry/display.rs) leaves the stored
 document and IME preedit untouched. It places the caret at the original UTF-8
 selection endpoint before replacing unsupported characters for display. It
-shows at most 120 scalar values on each side. Try Cyrillic `ш`, kana `あ`
+shows at most 120 scalar values on each side. Try Cyrillic `U+0448`, kana `あ`
 and an `e` followed by a combining acute accent. A missing glyph displays
 a replacement symbol. Move focus away during preedit and check that only the
 temporary composition disappears. The example never prints document contents.

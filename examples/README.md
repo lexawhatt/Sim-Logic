@@ -72,7 +72,7 @@ The linked guides include a test you can run without a graphics device.
 | --- | --- | --- |
 | [Screen HUD](screen_hud/game.rs) | `cargo run --locked --example screen_hud` | Press Space and check which light still pulses. |
 | [Image board](image_board/game.rs) | `cargo run --locked --example image_board` | Toggle the moving image's crop with Space. |
-| [Text labels](text_labels/scene.rs) | `cargo run --locked --features text --example text_labels` | Pause the counter and compare Latin and Cyrillic text. |
+| [Text labels](text_labels/scene.rs) | `cargo run --locked --features text --example text_labels` | Pause the clock and follow the moving label. |
 | [World views](world_views/main.rs) | `cargo run --locked --example world_views` | Pause with Space and zoom with Q or E. Compare all cameras. |
 | [Layered view](layered_view/main.rs) | `cargo run --locked --features text --example layered_view` | Press F3 to reject a layer and F4 to restore it. |
 

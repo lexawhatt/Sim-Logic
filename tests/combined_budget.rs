@@ -32,7 +32,7 @@ fn build(config: AppConfig) -> LogicResult<HeadlessRunner<u8>> {
         LogicalScreenVector::new(64., 64.),
     )?;
     let name = ScreenTextVisual::new(font.clone(), "AB", LogicalScreenPosition::new(80., 30.))?;
-    let score = ScreenTextVisual::new(font, "Я", LogicalScreenPosition::new(80., 60.))?;
+    let score = ScreenTextVisual::new(font, "°", LogicalScreenPosition::new(80., 60.))?;
     let world = app.register_world("hud", move |w| {
         w.spawn(camera)?;
         w.spawn(image)?;

@@ -10,7 +10,7 @@ keep the default `desktop` feature and add `text` for windowed labels.
 cargo run --locked --features text --example text_labels
 ```
 
-Look for `Hello, world!  Привет, мир!` and the changing seconds counter.
+Look for `Hello, world!  24 °C` and the changing seconds counter.
 Space pauses the counter while the green line keeps moving. Resume
 before pressing Enter to change Worlds. Escape exits.
 
@@ -32,7 +32,7 @@ font's license. The library does not discover or download a default font.
 
 ## A complete headless label
 
-This program reads a font supplied by the caller, prepares a Cyrillic label,
+This program reads a font supplied by the caller, prepares a greeting,
 and inspects the extracted result without creating a window or GPU. Run it
 with `--no-default-features --features headless-text`. This profile includes
 managed labels, shaping, metrics, and extraction without compiling wgpu or winit.
@@ -76,7 +76,7 @@ fn main() -> LogicResult {
     let font = app.register_font(std::fs::read(font_path)?, TextSettings::new(24.0)?)?;
     let mut label = ScreenTextVisual::new(
         font,
-        "Привет, мир!",
+        "Hello, world!",
         LogicalScreenPosition::new(400.0, 64.0),
     )?;
     label.set_alignment(TextAlignment::Center)?;
@@ -95,7 +95,7 @@ fn main() -> LogicResult {
     assert!(report.failure().is_none(), "{:?}", report.failure());
     let frame = runner.extracted_frame().ok_or("snapshot is missing")?;
     let text = frame.resolved_screen_texts().first().ok_or("label is missing")?;
-    assert_eq!(text.text(), "Привет, мир!");
+    assert_eq!(text.text(), "Hello, world!");
     assert!(text.metrics().advance() > 0.0);
     assert_eq!(runner.text_font_count(), 1);
     Ok(())
@@ -111,7 +111,7 @@ or frame limits.
 ## Combine image and label budgets
 
 The [combined HUD test](../../tests/combined_budget.rs) places one 1x1 RGBA
-image and the labels `AB` and `Я` on one screen. DejaVu Sans produces three
+image and the labels `AB` and `°` on one screen. DejaVu Sans produces three
 glyphs from these four UTF-8 bytes. To run the test from the repository root,
 use `cargo test --locked --no-default-features --features headless-text --test combined_budget`.
 

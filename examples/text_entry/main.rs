@@ -47,7 +47,7 @@ fn update(
                 state: ButtonState::Pressed,
             }) => {
                 if editor.acceptance {
-                    if editor.note != "aбшc paste"
+                    if editor.note != "a\u{0431}\u{0448}c paste"
                         || !editor.preedit.is_empty()
                         || editor.preedit_updates < 2
                         || editor.focus_losses == 0
@@ -211,7 +211,7 @@ fn preedit_fallback_keeps_utf8_and_focus_loss_cancels_composition() -> LogicResu
     let mut r = app.build_headless(id)?;
     let viewport = LogicalViewport::new(800., 240.)?;
     for (source, caret, expected) in [
-        ("ш", 2, "ш|"),
+        ("\u{0448}", 2, "\u{0448}|"),
         ("あA", 3, "�|A"),
         ("e\u{301}", 3, "e\u{301}|"),
         ("A", 0, "|A"),
@@ -248,7 +248,7 @@ fn preedit_fallback_keeps_utf8_and_focus_loss_cancels_composition() -> LogicResu
     let composing = [
         TextEvent::Commit("A".into()),
         TextEvent::Preedit {
-            text: "ш".into(),
+            text: "\u{0448}".into(),
             selection: Some((0, 2)),
         },
     ];
@@ -262,7 +262,7 @@ fn preedit_fallback_keeps_utf8_and_focus_loss_cancels_composition() -> LogicResu
     ));
     assert!(matches!(skipped, FrameOutcome::Advanced(ref report)
         if matches!(report.transition(), FrameTransition::PreparationFailed { .. })));
-    assert_eq!(r.resource::<Editor>().unwrap().preedit, "ш");
+    assert_eq!(r.resource::<Editor>().unwrap().preedit, "\u{0448}");
     let out = r.advance_frame(FrameRequest::new(Duration::ZERO, &[], viewport));
     assert!(matches!(out, FrameOutcome::Advanced(ref report) if report.failure().is_none()));
     let editor = r.resource::<Editor>().unwrap();

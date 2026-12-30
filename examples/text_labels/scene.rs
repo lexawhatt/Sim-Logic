@@ -134,16 +134,16 @@ impl Board {
         let labels = vec![
             (
                 Label::Static,
-                label(small, "SIM;LOGIC  /  ENGINE 0.3", 48.0, 52.0, mint)?,
+                label(small, "SIM;LOGIC  /  SCREEN TEXT", 48.0, 52.0, mint)?,
             ),
             (
                 Label::Static,
                 label(
                     title,
                     if alternate {
-                        "Новый World. Тот же шрифт."
+                        "New world, same fonts"
                     } else {
-                        "Нормальный текст. Наконец-то."
+                        "Text in motion"
                     },
                     48.0,
                     128.0,
@@ -154,7 +154,7 @@ impl Board {
                 Label::Static,
                 label(
                     body,
-                    "Real glyphs, shared fonts, ordinary Rust components.",
+                    "Press Space to pause the clock. Press Enter to switch worlds.",
                     48.0,
                     180.0,
                     muted,
@@ -166,7 +166,7 @@ impl Board {
             ),
             (
                 Label::Static,
-                label(body, "Hello, world!  Привет, мир!", 72.0, 319.0, white)?,
+                label(body, "Hello, world!  24 °C", 72.0, 319.0, white)?,
             ),
             (Label::Counter, counter),
             (

@@ -17,7 +17,7 @@ fn label_retains_exact_engine_layout_and_clones_share_it() -> LogicResult {
     let font = font(TextSettings::new(20.0)?)?;
     let label = ScreenTextVisual::new(
         font.clone(),
-        "AV ffi Привет",
+        "AV ffi \u{0410}\u{0411}\u{0412}\u{0430}\u{0431}\u{0432}",
         LogicalScreenPosition::new(20.0, 40.0),
     )?;
     let clone = label.clone();

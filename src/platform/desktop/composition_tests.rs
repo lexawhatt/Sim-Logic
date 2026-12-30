@@ -172,7 +172,7 @@ fn combined_panel(limits: RenderLimits) -> LogicResult<HeadlessRunner<u8>> {
     icon.set_draw_order_depth(1.0)?;
     let mut name =
         ScreenTextVisual::new(font.clone(), "AB", LogicalScreenPosition::new(80.0, 30.0))?;
-    let mut score = ScreenTextVisual::new(font, "Я", LogicalScreenPosition::new(80.0, 60.0))?;
+    let mut score = ScreenTextVisual::new(font, "°", LogicalScreenPosition::new(80.0, 60.0))?;
     name.set_draw_order_depth(2.0)?;
     score.set_draw_order_depth(3.0)?;
     let initial = app.register_world("combined panel", move |world| {

@@ -152,7 +152,12 @@ fn font_count_and_parse_limits_reject_before_publication() -> TestResult {
 #[test]
 fn labels_use_engine_metrics_for_latin_cyrillic_and_combining_marks() -> TestResult {
     let font = font(TextSettings::default())?;
-    for text in ["Hello, world!", "Привет, мир!", "AV ffi", "e\u{301}"] {
+    for text in [
+        "Hello, world!",
+        "\u{0410}\u{0411}\u{0412} \u{0430}\u{0431}\u{0432}",
+        "AV ffi",
+        "e\u{301}",
+    ] {
         let visual =
             ScreenTextVisual::new(font.clone(), text, LogicalScreenPosition::new(-10.0, 30.0))?;
         let expected = font.face().shape_line(
@@ -302,7 +307,7 @@ fn per_label_utf8_and_shaped_glyph_limits_are_independent() -> TestResult {
     let mut visual = ScreenTextVisual::new(font, "okay", LogicalScreenPosition::new(0.0, 40.0))?;
     let before = visual.clone();
     assert!(matches!(
-        visual.set_text("Привет"),
+        visual.set_text("\u{0410}\u{0411}\u{0412}\u{0430}\u{0431}\u{0432}"),
         Err(TextError::Font(FontError::BudgetExceeded {
             resource: FontBudgetResource::TextBytes,
             ..
@@ -363,12 +368,12 @@ fn replacing_font_is_atomic_and_changes_metrics_only_on_success() -> TestResult 
 fn logical_metrics_do_not_change_with_raster_dpi() -> TestResult {
     let font = font(TextSettings::default())?;
     let one = font.face().shape_line(
-        "Привет AV",
+        "\u{0410}\u{0411}\u{0412}\u{0430}\u{0431}\u{0432} AV",
         &font.settings().style(1.0)?,
         &font.settings().layout_budget(),
     )?;
     let fractional = font.face().shape_line(
-        "Привет AV",
+        "\u{0410}\u{0411}\u{0412}\u{0430}\u{0431}\u{0432} AV",
         &font.settings().style(1.25)?,
         &font.settings().layout_budget(),
     )?;
