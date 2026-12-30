@@ -108,6 +108,13 @@ separately. Cargo can download dependencies. Set `CARGO_NET_OFFLINE=true` only w
 required registry sources are already cached. All-feature checks require the
 Linux audio build prerequisites described in [Audio output](../guides/Audio-Output.md).
 
+For a quick check run `python3 scripts/check-docs.py --catalog`. This checks
+links, compares the two single-file listings with their runnable sources and
+checks every project command against Cargo's example targets and feature flags.
+Capture lesson images from the running examples at their default logical size
+with a display scale of 1. Keep the client area only and open each image to
+check for stale frames before replacing a gallery entry.
+
 For a documentation-only change run `python3 scripts/check-docs.py --examples`.
 It groups the README and guide snippets by feature set, uses temporary Cargo
 consumers depending only on this Logic checkout, and shares the repository

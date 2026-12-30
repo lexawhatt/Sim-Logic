@@ -2,14 +2,38 @@
 
 [Documentation](../README.md) / Guides
 
-**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults.
-Run `cargo run --locked --no-default-features --example two_worlds`.
-One point survives replacement. Move its owner into the first World to
-see why a required resource can disappear from a results screen.
+A coin disappears when collected. Its point should still count after the
+player enters another room. Decide who owns each value before writing a
+System.
 
-The [getting-started program](../Getting-Started.md) is a complete runnable
-setup. The fragments below show changes you can make to that setup. For stage
-order and World replacement, see [Runtime](Runtime.md).
+- Attach a **component** to each object that needs its own value, such as a
+  coin's position. An empty marker like `Coin` lets a query select just coins.
+- Store one value for this room, such as its remaining time, in a **World Resource**.
+- Keep the player's total score in an **Application Resource** so the next
+  room can read it.
+- Send an **event** for an occurrence like picking up a coin. A later System
+  in the same stage can turn it into a durable change to the score.
+
+Trace just the event and score in [two_worlds.rs](../../examples/two_worlds.rs).
+Run this from the [development checkout](../Getting-Started.md#use-the-development-branch)
+with the default features disabled.
+
+```bash
+cargo run --locked --no-default-features --example two_worlds
+```
+
+The last line should read `frame=3 play=false score=1 shown=Some(1)`.
+Find `collect`, which writes a `Point`, then `count`, which updates `Score`.
+Try starting with a bonus by changing `Score::default()` to `Score(4)`.
+Update `assert_eq!(points, 1)` and `then_some(1)` to expect 5. Run again.
+Only the starting score changed. The same one event still awards one point,
+and the results screen now reads five.
+
+[Coin Pickup](../examples/Coin-Pickup.md) uses a similar event for a
+different goal. It stores `Score` in the World because restarting the round
+should reset it. Compare `world.insert_resource` there with
+`app.register_app_resource` in `two_worlds`. See
+[Runtime](Runtime.md#replacing-the-world) for the order of a room change.
 
 ## Approve custom components before startup
 
@@ -28,7 +52,13 @@ entities in its replacement. Store your own persistent IDs in application data.
 
 ## Build initial entities in the factory
 
-`WorldBuilder::spawn` creates an entity immediately in the isolated candidate.
+The function passed to `register_world` builds the next World in isolation.
+Each call to `world.spawn` creates one entity immediately. A tuple such as
+`(Enemy, position, visual)` attaches all three components to **one** entity.
+Here `Enemy` is a marker, the Transform tells Logic where to draw, and the
+visual describes what to draw. All three enemies can share the same appearance
+while keeping independent positions.
+
 For a fixed small array, `spawn_array` validates the bundle and total capacity
 before creating its first entity. Validate coordinates during setup, before
 registering the repeatable factory. The factory returns `WorldBuildError`,
@@ -61,8 +91,10 @@ fn main() -> LogicResult {
 }
 ```
 
-Returned handles match input order. This is a convenience for fixed arrays,
-not a dynamic bulk-insertion performance guarantee.
+The assertion counts the three entities with an `Enemy` marker. The camera
+also has its own entity and does not match that query. Add a fourth position
+and change the expected count to four. Returned handles match input order.
+For dynamically sized workloads, measure insertion costs separately.
 
 ## Defer structural changes during updates
 
@@ -213,7 +245,7 @@ conflicting reader and writer borrows. Ignoring a failed send does not turn it
 into success: event-budget failure still fails the stage.
 
 For data needed on a later frame, store it in an explicit bounded resource.
-See [coin pickup](../../examples/coin_pickup/game.rs) for event-driven score
+See [Coin Pickup](../examples/Coin-Pickup.md) for event-driven score
 updates and the [runtime guide](Runtime.md) for input-edge lifetimes.
 
 ## Keep error types useful

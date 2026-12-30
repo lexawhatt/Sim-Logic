@@ -2,17 +2,47 @@
 
 [Documentation](../README.md) / Guides
 
-**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults.
-Try the [two Worlds exercise](#choose-which-worlds-run-a-system) to see
-when a score becomes visible and what happens if the destination lacks
-a resource. Keep `desktop` for the window controls below.
+Why can a score be correct in memory while the results screen still has
+nothing to show? Follow one point through a change of World. From the
+[development checkout](../Getting-Started.md#use-the-development-branch),
+run the example without a window.
+
+```bash
+cargo run --locked --no-default-features --example two_worlds
+```
+
+The last two lines both show `score=1`, but only the third frame shows
+`shown=Some(1)`. Open [two_worlds.rs](../../examples/two_worlds.rs) at
+the loop over `frames`. After the call to `report.fixed_ticks_attempted()`,
+add `println!("{:?}", report.frame_update());` and run the example again.
+
+1. **Completed.** The program supplies a Space press. One fixed System
+   produces a point and the next adds it to the score. FrameUpdate runs in
+   the play World.
+2. **SkippedForTransition.** Enter replaces the World during a fixed tick.
+   The new room already owns a `Results` value. Its screen update has yet
+   to run.
+3. **Completed.** The new World's `show` System runs and copies the surviving
+   score into `Results`.
+
+To reproduce a common setup mistake, replace
+`app.add_frame_system_for(end, show)?;` with `app.add_frame_system(show);`.
+The initial World now fails to start because `show` requires `Results` there
+too. Restore the scoped registration before continuing.
+
+Start with [how the functions get their data](#objects-data-and-functions)
+or jump to [update order](#update-order), [pausing](#pause-and-exit) or
+[reading a failed frame](#drawing-and-diagnosing-failures). The
+[Moving Ball lesson](../examples/Moving-Ball.md) uses the same stages with
+a window and the default `desktop` feature.
 
 ## Objects, data, and functions
 
-An entity is an object identity. Components are ordinary Rust values attached
-to it: position, appearance, velocity, or your own data. A System is a function
-that reads or changes matching data. This separation is often called ECS:
-Entity, Component, System.
+A ball is one **entity**. Its position, color and speed can live in separate
+**components**, ordinary Rust values attached to that entity. A **System**
+is a function that reads or changes the matching data. For example, movement
+can update positions without knowing how balls are drawn. Together these
+three terms give the name Entity Component System (ECS).
 
 `Query<&mut Transform2d, With<Player>>` means "give me the positions of enabled
 managed entities carrying `Player`, and let me change them". `Single` instead
@@ -40,14 +70,16 @@ returns `ComponentApprovalError::MissingResourceMarker`.
 
 ## Choose which Worlds run a System
 
-A global `add_fixed_system(count)` runs in every World. To handle points
-only in the play room, use `app.add_fixed_system_for(play, count)?`. A results screen can then use
-`app.add_frame_system_for(results, show)?` with a required
-`ResMut<Results>`. The [two Worlds example](../../examples/two_worlds.rs)
-runs both rooms and checks the first tick after replacement. Run it with
-`cargo run --locked --no-default-features --example two_worlds`.
-The third frame reports `shown=Some(1)`. Try making `show` global. Preparing
-the initial play room now fails because that room lacks `Results`.
+A global `add_fixed_system(count)` runs in every World. In the example,
+`start` and `end` are handles returned by `register_world`. Use
+`app.add_fixed_system_for(start, count)?` to handle points only in the play
+room and `app.add_frame_system_for(end, show)?` to display them only on the
+results screen. That lets `show` request `ResMut<Results>` unconditionally.
+
+A factory is the function that creates a World each time the application
+enters it. Reentering the same room creates a fresh set of entities and World
+Resources. Store persistent values like the score in
+[Application Resources](Entities-and-Resources.md#choose-where-shared-state-lives).
 
 For any stage, including Startup, use `add_system_for(world, stage, system)?`
 or `add_fallible_system_for(world, stage, system)?`. The fixed and frame
@@ -132,9 +164,14 @@ Bind F11 explicitly if your application wants that shortcut.
 
 ## Update order
 
-Systems in each stage run sequentially in registration order. Adding a
-standard helper System places it at that exact position too; no separate
-hidden movement schedule runs afterward.
+A **frame** is one call to the application loop. A **tick** advances the
+simulation by a fixed interval. If the interval is 10 ms, a frame with 25 ms
+of elapsed time starting from zero runs two ticks and carries 5 ms forward.
+With another 5 ms, the next frame runs one tick. This assumes normal speed,
+no pause and enough catch-up capacity.
+
+A **stage** is an ordered list of Systems. They run sequentially in the
+order you register them. This includes standard helpers such as movement.
 
 1. Build an isolated World through its registered factory, run `Startup`, and
    validate that it can produce a render snapshot.
@@ -397,5 +434,6 @@ fn advance(runner: &mut HeadlessRunner<u8>, request: FrameRequest<'_>) -> LogicR
 }
 ```
 
-For executable usage patterns, return to [getting started](../Getting-Started.md)
-or the [example applications](../../examples).
+To write your own rule, start with [entities and events](Entities-and-Resources.md)
+and follow the [Coin Pickup lesson](../examples/Coin-Pickup.md). For other
+working applications, choose a task in the [example catalog](../../examples/README.md).

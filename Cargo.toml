@@ -48,6 +48,11 @@ debug = "line-tables-only"
 incremental = false
 
 [[example]]
+name = "first_light"
+path = "examples/first_light.rs"
+required-features = ["desktop"]
+
+[[example]]
 name = "world_views"
 path = "examples/world_views/main.rs"
 required-features = ["desktop"]

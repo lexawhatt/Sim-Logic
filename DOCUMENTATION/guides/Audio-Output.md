@@ -2,14 +2,31 @@
 
 [Documentation](../README.md) / Guides
 
-**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults and add `audio`.
-Use `--silent` in the piano example to compare playback control without a
-device. Missing ALSA headers can fail the Linux build even in silent mode.
+Play, pause and resume a sequence while one device stays open. Start in
+silent mode to see how the controls work without opening an audio device.
+Run this from the [development checkout](../Getting-Started.md#use-the-development-branch).
+The example needs a window, the default `desktop` feature and `audio`. On
+Linux install ALSA development files and `pkg-config` even for a silent run.
 
-The `audio` feature opens one output device and attaches one application-owned
-mono PCM source. PCM here means a sequence of amplitude samples, not an encoded
-audio file. Rodio 0.22.2 supplies device output and channel/sample conversion;
-only its playback feature is enabled by this dependency.
+```bash
+cargo run --locked --features audio --example piano_roll -- --silent
+```
+
+Press Space to start the playhead, then again to pause it. The editor should
+show silent mode. Escape exits. Remove `-- --silent` to try the same controls
+with device output. If opening fails, the example prints the reason and
+continues silently.
+
+In [main.rs](../../examples/piano_roll/main.rs), follow `output` to
+`playback`. In device mode that local variable keeps the output open while
+the desktop loop runs. Dropping it early stops playback. The
+[playback lifetime](#follow-the-playback-lifetime) section shows how this
+works through a World change. For editor controls see [Piano Roll](../examples/Piano-Roll.md).
+
+The `audio` feature lets you open one output device and attach one
+application-owned mono PCM source. PCM here means a sequence of amplitude
+samples. Rodio 0.22.2 supplies device output and channel/sample conversion.
+The dependency enables only its playback feature.
 
 Enable audio independently of the desktop renderer:
 
@@ -19,14 +36,7 @@ sim-logic = { path = "../Sim-Logic", default-features = false, features = ["audi
 ```
 
 Keep the default features enabled as well when using the desktop application
-host. On Linux, building the output backend requires ALSA development files.
-Without the `audio` feature, the headless library does not require Rodio or
-an audio device.
-
-The [piano example](../../examples/piano_roll/main.rs) uses this output with an
-editable synthetic score. Run `cargo run --release --features audio --example
-piano_roll`; it starts silent until Play or a key audition. Its `--silent`
-argument selects device-free operation explicitly.
+host. Without `audio`, the headless library requires neither Rodio nor a device.
 
 ## Open once and keep the guard alive
 

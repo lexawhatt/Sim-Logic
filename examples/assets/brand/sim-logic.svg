@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="2048" height="512" viewBox="-211 -96 2048 512" role="img" aria-label="Sim;Logic">
+  <title>Sim;Logic</title>
+  <rect x="-211" y="-96" width="2048" height="512" fill="#0C0D0F"/>
+  <g id="logic-mark" fill="#FFFFFF">
+    <path id="logic-upper" d="M32 92 200 8H272V36L88 128V188L32 160Z"/>
+    <use xlink:href="#logic-upper" transform="rotate(180 160 160)"/>
+    <rect transform="rotate(45 160 160)" x="136" y="136" width="48" height="48" fill="#B398FF"/>
+  </g>
+  <g id="logic-wordmark" fill="#FFFFFF" fill-rule="evenodd" transform="translate(368 80)">
+    <path id="logic-S-0" transform="translate(0 0)" d="M132 44H95V38Q95 31 88 31H46Q37 31 37 40V49C37 55 39 57 46 58L101 68C123 72 133 82 133 103V124Q133 161 95 161H38Q0 161 0 124V115H37V122Q37 129 45 129H87Q96 129 96 120V110C96 104 94 102 87 101L32 91C10 87 0 77 0 56V36Q0 -1 38 -1H94Q132 -1 132 36Z"/>
+    <path id="logic-i-1" transform="translate(165 0)" d="M18 -12H55V21H18ZM0 32H55V130H74V160H0V130H18V62H0Z"/>
+    <path id="logic-m-2" transform="translate(266 0)" d="M0 32H35V42C41 34 50 30 62 30H72C85 30 94 35 100 44C107 35 117 30 130 30H146Q182 30 182 67V160H145V74Q145 63 134 63H121Q109 63 109 76V160H73V74Q73 63 62 63H49Q37 63 37 76V160H0Z"/>
+    <path id="logic-semicolon-3" transform="translate(481 0)" fill="#B398FF" d="M27 24 57 54 27 84 -3 54ZM0 128Q0 114 14 114H40Q54 114 54 128V152C54 172 43 190 23 208H0C9 193 17 177 21 160H0Z"/>
+    <path id="logic-L" transform="translate(571 0)" d="M0 0H38V127H113V160H0Z"/>
+    <path id="logic-o" transform="translate(703 0)" d="M0 69Q0 30 39 30H88Q127 30 127 69V123Q127 162 88 162H39Q0 162 0 123ZM37 76V116Q37 130 50 130H77Q90 130 90 116V76Q90 62 77 62H50Q37 62 37 76Z"/>
+    <path id="logic-g-6" transform="translate(856 0)" d="M86 32H122V172Q122 210 84 210H41Q5 210 5 177V173H41V175Q41 181 49 181H75Q85 181 85 171V151C78 159 69 163 56 163H38Q0 163 0 125V68Q0 30 38 30H56C69 30 79 34 86 43ZM37 75V118Q37 130 49 130H72Q85 130 85 117V76Q85 63 72 63H49Q37 63 37 75Z"/>
+    <path id="logic-i-7" transform="translate(1006 0)" d="M18 -12H55V21H18ZM0 32H55V130H74V160H0V130H18V62H0Z"/>
+    <path id="logic-c" transform="translate(1102 0)" d="M124 84H88V76Q88 62 76 62H49Q37 62 37 76V116Q37 130 49 130H76Q88 130 88 116V109H124V124Q124 162 86 162H39Q0 162 0 123V69Q0 30 39 30H86Q124 30 124 68Z"/>
+</g>
+</svg>

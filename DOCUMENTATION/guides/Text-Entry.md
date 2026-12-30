@@ -2,16 +2,40 @@
 
 [Documentation](../README.md) / Guides
 
-**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults.
-For the [native probe](#native-probe), keep defaults and add `text`.
-Try F8, then lose focus while composing. Only committed text should remain.
-Dispatching physical keys as characters can duplicate a commit.
+A game can bind a physical key to movement. An editor needs the text the
+user actually entered, which may take several keystrokes. Let the operating
+system combine them and keep the unfinished text in a separate preview.
 
-Text entry is separate from physical actions. Register `WindowControls` as an
-Application Resource, call `set_text_input(true)` while an editor owns focus,
-and read the `FrameText` System parameter in FrameUpdate. Desktop applies the
-request after the logical frame. A newly opened editor starts native collection
-on the next frame; opening it does not reinterpret earlier physical keys.
+From the [development checkout](../Getting-Started.md#use-the-development-branch),
+keep the default `desktop` feature and add `text` to draw the preview.
+
+```bash
+cargo run --locked --features text --example text_entry
+```
+
+Type a few letters. F8 appends a test paste containing ` paste`. It leaves
+your clipboard alone. If you use an input method editor (IME), start
+composing another character and move focus away before confirming it. Only
+the temporary text should disappear. F12 exits.
+
+Open [the editor](../../examples/text_entry/main.rs) at `update`. A
+`Preedit` event replaces the current preview. A `Commit` appends to the
+document once. A `Cancel` drops the preview. Turning physical key events into
+characters as well can insert the same character twice. To check composition
+and missing glyphs without an IME or window, run the example's test.
+
+```bash
+cargo test --locked --features text --example text_entry preedit_fallback
+```
+
+To add an editor to your own application, register `WindowControls` as an
+Application Resource, call `set_text_input(true)` while the editor owns focus,
+and read the `FrameText` System parameter in FrameUpdate. The input types
+also work with defaults disabled when injecting events in headless tests.
+
+Desktop applies the request after the logical frame. A newly opened editor
+starts native collection on the next frame. Opening it leaves earlier
+physical keys unchanged.
 
 For Display/Menu overlays, see [overlay cancellation and routing](Desktop-Overlay.md#cancellation-and-routing).
 `InteractionChanged` cancels editor input without reporting a native focus loss.
@@ -126,15 +150,15 @@ state changes on the frame thread.
 
 ## Native probe
 
-Run `cargo run --features text --example text_entry` in a session with an IME.
 The [preview code](../../examples/text_entry/display.rs) leaves the stored
 document and IME preedit untouched. It places the caret at the original UTF-8
 selection endpoint before replacing unsupported characters for display. It
 shows at most 120 scalar values on each side. Try Cyrillic `ш`, kana `あ`
 and an `e` followed by a combining acute accent. A missing glyph displays
 a replacement symbol. Move focus away during preedit and check that only the
-temporary composition disappears. F8 inserts fixture paste and F12 exits. It never prints document contents. This is
-a transport probe, not a complete editor: its Backspace policy removes one scalar.
-Use the shaped-cluster geometry APIs when implementing an editor's caret policy.
+temporary composition disappears. The example never prints document contents.
+Backspace removes one Unicode scalar, so it can remove just the accent from
+a combining sequence. For a caret that follows the rendered text, read about
+[shaped clusters and text geometry](../rendering/Text.md#text-on-application-owned-surfaces).
 The optional `--acceptance` argument checks a fixed external automation sequence;
 it is not needed for ordinary manual input.

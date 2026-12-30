@@ -2,28 +2,37 @@
 
 [Documentation](../README.md) / Rendering
 
-**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults.
-For the window below keep defaults. Pause and resize the view. The moving
-body stops while the HUD still follows the window. A zero-width bar is
-invalid, so hide it when empty.
-
-A heads-up display, or HUD, is information drawn over the scene without moving
-with its camera. Screen visuals include rectangles, circles, lines and open
-styled paths, with shared ordering and clipping. Pointer-button and keyboard
-focus helpers connect them to application policy; this is not a general layout
-or widget toolkit. Start with `ScreenRectangleVisual` for a status panel,
-progress bar or pause indicator.
-
-Try the complete [screen_hud example](../../examples/screen_hud/main.rs):
+Keep a progress bar in the corner while the camera follows a moving body.
+This kind of screen overlay is called a heads-up display (HUD). From the
+[development checkout](../Getting-Started.md#use-the-development-branch),
+run the following with the default `desktop` feature.
 
 ```bash
-cargo run --release --example screen_hud
+cargo run --locked --example screen_hud
 ```
 
-The camera follows a moving body while the panel stays on screen. Space
-pauses or resumes motion; the status strip changes from green to amber. The
-blue bar tracks simulation progress, while the small light keeps pulsing
-during pause. Resize the window to see the panel reposition. Escape exits.
+Press Space. The body and blue progress bar stop, the status strip turns
+amber and the small light keeps pulsing. Resize the window while paused.
+The panel stays near the right edge. Space resumes motion and Escape exits.
+
+Open [game.rs](../../examples/screen_hud/game.rs) and compare two functions.
+
+- `advance_progress` uses `FixedTime`. It advances the progress clock once per
+  simulation tick, so pausing stops the bar.
+- `update_hud` uses `FrameTime` for the pulsing light and `FrameViewport` for
+  layout. It runs even when no simulation tick is due.
+
+Change `PROGRESS_PERIOD_SECONDS` from `6.0` to `3.0`. The bar should fill
+twice as fast while the light keeps the same rhythm. A valid rectangle needs
+positive dimensions. The example keeps at least one pixel of fill. To show a
+completely empty bar, [hide the fill](#updating-and-hiding-it).
+
+Start with [one rectangle](#lay-out-a-panel-during-pause), then add an
+[image](Screen-Images.md), a [label](Text.md) or a
+[clickable button](#buttons-and-local-input-ownership). For graphs and
+gauges try [lines, circles and paths](#rounded-cards-animated-vectors-and-clips).
+For a panel in its own transparent window, use the
+[desktop overlay guide](../guides/Desktop-Overlay.md).
 
 ## Coordinates and ownership
 
@@ -40,9 +49,11 @@ World visuals, but their geometry remains independent.
 
 ## Lay out a panel during pause
 
-This complete headless example positions a panel 16 logical pixels from the
-right edge. It intentionally pauses fixed simulation before the frame to
-verify that presentation layout still runs:
+Use the [headless setup](../Getting-Started.md#use-the-development-branch)
+with defaults disabled. Place a 220-pixel panel 16 logical pixels from the
+right edge. At a window width of 800, its left edge belongs at
+`800 - 220 - 16 = 564`. Pausing before the frame lets us check that layout
+still runs.
 
 ```rust
 use std::time::Duration;
@@ -119,10 +130,13 @@ strictly larger far bounds in both axes; floating-point precision can make an
 extremely tiny size invalid at an extremely large position. Negative or
 offscreen positions are allowed and are not clamped by the component.
 
-A zero-width progress bar is therefore not a valid rectangle. Hide an empty
-bar by removing its visual through Commands, or disable a dedicated bar entity
-and enable it later. Disabling affects the whole entity, including any other
-components it owns. Commands follow the ordinary stage barrier rules.
+To hide an empty progress bar while keeping its geometry, call
+`set_clip(ScreenClip::Empty)` on the fill. Restore its previous clip when the
+value rises. For a bar with no previous clipping that is
+`ScreenClip::Unclipped`. This preserves the rectangle's last valid size.
+You can also remove its visual through Commands, or disable a dedicated bar
+entity and enable it later. Disabling affects the whole entity, including any
+other components it owns. Commands follow the ordinary stage barrier rules.
 
 ## Drawing order and limits
 

@@ -2,33 +2,40 @@
 
 [Documentation](../README.md) / Rendering
 
-**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults.
-Run `python3 scripts/check-docs.py --examples` to check the one-cuboid
-snapshot below. Try reducing the visible cuboid limit to zero. Extraction
-should fail before opening a window.
+Put a tall orange box across a low green one and see which surfaces are
+visible where they intersect. Run the example from the
+[development checkout](../Getting-Started.md#use-the-development-branch)
+with the default `desktop` feature. This example adds `text` for its status
+panel.
 
-`CuboidVisual3d` draws a solid box through Sim;Engine's retained mesh and
-hardware depth-buffer path. A `View3d` World resource supplies its camera and
-background. This is real geometric 3D, not projected screen rectangles.
-Use the [development dependency](../Getting-Started.md#use-the-development-branch)
-for the imports below. Its prelude includes `Mesh3d`, `TextureAddressMode3d`
-and `TextureUvTransform3d`. The older registry Logic 0.3 needs a direct
-`sim-engine = { version = "=0.6.0", default-features = false }` dependency
-and `use sim_engine::Mesh3d;` for mesh construction.
-Cuboids keep their simple opaque/outline API.
-Host-built meshes support vertex colors, UVs, normals, Opaque/Mask/Blend
-materials, textures and explicit lighting/fog. Mesh import, normal generation,
-shadows, point lights and 3D picking remain outside this bridge.
+```bash
+cargo run --locked --features text --example layered_view
+```
 
-The components, camera values, and extracted records work without a window or
-GPU. Desktop rendering requires the `desktop` feature. See the
-[piano example](../../examples/piano_roll) for an application that switches
-between a score view and a geometric instrument using shared application state.
+Press F5 to toggle visible edges and Space to swap the rendering layers.
+Depth still decides which box covers the other. F12 exits. In
+[main.rs](../../examples/layered_view/main.rs), find `base`, `detail` and
+`view`. Change the height of `detail` from `1.3` to `2.0` and compare the
+intersection. The second vector in `CuboidVisual3d::new` gives its full size.
+
+For your own scene, start with [one cuboid](#one-cuboid). The cuboid is a
+component on an entity. The World owns one `View3d` resource that specifies
+the 3D camera and background. You still need one active 2D camera for the
+World. To understand the example's two layers later, see
+[two-resolution rendering](#two-resolution-rendering-in-the-standard-desktop-host).
+
+For a complete application that switches between 2D and 3D, see the
+[Piano Roll example](../examples/Piano-Roll.md). Both views share the same
+application state.
 
 ## One cuboid
 
-3D limits default to zero. Enable both the independent 3D limits and enough
-final-frame capacity to compose its target:
+Use the headless dependency with defaults disabled. The program checks that
+Logic extracted exactly one box, so it runs without a graphics device. Try
+reducing the first argument of `ThreeDRenderLimits::new` to zero. That
+disables visible cuboids, and building the initial World should fail. The
+separate `FrameLimits` allow the desktop host to compose the resulting image
+into the final frame.
 
 ```rust
 use sim_logic::prelude::*;
@@ -83,6 +90,17 @@ that scene is empty. Cuboids themselves require no `Transform2d` and are
 standard approved components; no extra component approval is needed.
 
 ## Host-built meshes and editable chunks
+
+Use the [development dependency](../Getting-Started.md#use-the-development-branch)
+for the imports below. Its prelude includes `Mesh3d`, `TextureAddressMode3d`
+and `TextureUvTransform3d`. The older registry Logic 0.3 needs a direct
+`sim-engine = { version = "=0.6.0", default-features = false }` dependency
+and `use sim_engine::Mesh3d;` for mesh construction.
+
+Cuboids support opaque faces and outlines. Host-built meshes add vertex
+colors, UVs, normals, Opaque/Mask/Blend materials, textures and explicit
+lighting/fog. Mesh import, normal generation, shadows, point lights and 3D
+picking remain outside this bridge.
 
 `MeshAsset3d` wraps Engine's immutable, shared CPU `Mesh3d`. `MeshVisual3d`
 adds one transform, surface policy, optional texture, and visibility. Both work headlessly; no
@@ -487,11 +505,10 @@ must be measured independently on the exact pinned candidate.
 `View3d::set_layered(Some(settings))` enables the Engine layered path through
 `Application::run_desktop`. The application keeps ordinary Logic input, World
 lifecycle, images, text and screen UI. No application-owned window or GPU host
-is needed. See the runnable [layered_view example](../../examples/layered_view/main.rs):
-
-```sh
-cargo run --features text --example layered_view
-```
+is needed. In the [layered example](../../examples/layered_view/main.rs)
+above, F3 requests an incompatible resolution. At the initial 960 by 600
+size the 3D boxes should disappear while the status panel keeps working.
+Use F4 to restore the layered drawing or F6 to compare ordinary rendering.
 
 Assign `RenderLayer3d::Base` or `Detail` to each `CuboidVisual3d` or
 `MeshVisual3d` with `set_render_layer`. The default is Base. Assignment belongs

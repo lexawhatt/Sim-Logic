@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import shlex
 import shutil
 import tempfile
 from pathlib import Path
@@ -49,14 +50,16 @@ def heading_ids(path):
 
 
 def check_links():
-    files = [ROOT / "README.md", ROOT / "CHANGELOG.md"]
+    files = [ROOT / "README.md", ROOT / "CHANGELOG.md", ROOT / "examples/README.md"]
     files.extend(sorted((ROOT / "DOCUMENTATION").rglob("*.md")))
     files.extend(sorted((ROOT / "tests/assets").rglob("*.md")))
     files.extend(sorted((ROOT / "src/rendering/easter_eggs/assets").rglob("*.md")))
     failures = []
     for path in files:
         for number, line in enumerate(prose(path), 1):
-            for match in re.finditer(r"\[[^\]]*\]\(([^\s)]+)(?:\s+\"[^\"]*\")?\)", line):
+            # Keep both the image and its enclosing lesson link visible.
+            line = re.sub(r"\[(!\[[^\]]*\]\([^)]+\))\]\(", r"\1 [](", line)
+            for match in re.finditer(r'\[[^\]]*\]\(([^\s)]+)(?:\s+"[^"]*")?\)', line):
                 link = match.group(1).strip("<>")
                 parts = urlsplit(link)
                 if parts.scheme or parts.netloc:
@@ -86,7 +89,7 @@ FEATURES = {
 
 
 def rust_blocks():
-    documents = [ROOT / "README.md", *sorted((ROOT / "DOCUMENTATION").rglob("*.md"))]
+    documents = [ROOT / "README.md", ROOT / "examples/README.md", *sorted((ROOT / "DOCUMENTATION").rglob("*.md"))]
     fence = re.compile(r"^[ \t]*```rust([^\n]*)\n(.*?)^[ \t]*```[ \t]*$", re.MULTILINE | re.DOTALL)
     for document in documents:
         name = document.relative_to(ROOT).as_posix()
@@ -111,14 +114,41 @@ def rust_blocks():
             yield features, f"{name}:{number}", mode, body, fixture
 
 
-def check_programs():
+def check_catalog(metadata):
+    """Every example has a command that selects its declared features."""
+    package = next(p for p in metadata["packages"] if p["name"] == "sim-logic")
+    targets = {t["name"]: t for t in package["targets"] if "example" in t["kind"]}
+    catalog = (ROOT / "examples/README.md").read_text(encoding="utf-8")
+    commands = re.findall(r"`(cargo run [^`\n]+)`", catalog)
+    seen = set()
+    for command in commands:
+        args = shlex.split(command)
+        if "--example" not in args or "--locked" not in args:
+            raise RuntimeError(f"Expected a locked example command: {command}")
+        name = args[args.index("--example") + 1]
+        if name not in targets or name in seen:
+            raise RuntimeError(f"Missing Cargo target or duplicate catalog entry: {name}")
+        seen.add(name)
+        features = set() if "--no-default-features" in args else set(package["features"]["default"])
+        if "--features" in args:
+            features.update(args[args.index("--features") + 1].split(","))
+        missing = set(targets[name].get("required-features", ())) - features
+        if missing or features - package["features"].keys():
+            raise RuntimeError(f"Wrong feature selection for {name}: {features}")
+    if missing := targets.keys() - seen:
+        raise RuntimeError(f"Add these examples to the catalog: {sorted(missing)}")
+    intro = (ROOT / "DOCUMENTATION/Getting-Started.md").read_text(encoding="utf-8")
+    for name in ("first_light", "first_tick"):
+        program = (ROOT / f"examples/{name}.rs").read_text(encoding="utf-8")
+        if f"\n{program}```" not in intro:
+            raise RuntimeError(f"The tutorial listing differs from examples/{name}.rs")
+    print(f"Project catalog: {len(seen)} commands and two starter listings passed.", flush=True)
+
+
+def check_programs(target):
     groups = {}
     for features, *example in rust_blocks():
         groups.setdefault(features, []).append(example)
-    metadata = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--no-deps", "--format-version=1"], cwd=ROOT,
-    ))
-    target = metadata["target_directory"]
     for features, examples in sorted(groups.items()):
         profile = ",".join(features) or "headless"
         print(f"Testing {len(examples)} Markdown blocks ({profile})", flush=True)
@@ -172,10 +202,16 @@ incremental = false
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--examples", action="store_true", help="also check the exact Markdown Rust programs")
+    parser.add_argument("--catalog", action="store_true", help="check Cargo example names, features and starter listings")
     args = parser.parse_args()
     check_links()
-    if args.examples:
-        check_programs()
+    if args.catalog or args.examples:
+        metadata = json.loads(subprocess.check_output(
+            ["cargo", "metadata", "--locked", "--no-deps", "--format-version=1"], cwd=ROOT,
+        ))
+        check_catalog(metadata)
+        if args.examples:
+            check_programs(metadata["target_directory"])
 
 
 if __name__ == "__main__":

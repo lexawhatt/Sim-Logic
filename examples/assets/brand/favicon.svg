@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Sim;Logic">
+  <title>Sim;Logic</title>
+  <rect width="256" height="256" fill="#B398FF"/>
+  <g id="icon-semicolon" fill="#0C0D0F">
+    <path d="M128 32 168 72 128 112 88 72Z"/>
+    <path d="M128 131C148 131 162 145 162 165C162 192 139 216 104 224L98 211C114 202 123 195 128 189C108 189 94 178 94 160C94 144 108 131 128 131Z"/>
+  </g>
+</svg>

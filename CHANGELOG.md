@@ -15,6 +15,15 @@ contain documented breaking changes.
   sprite extraction, desktop image preparation and callback error variants
   in exhaustive matches.
 
+### Learning Sim;Logic
+
+- Run [First light](examples/first_light.rs) with a keyboard or [First tick](examples/first_tick.rs)
+  without a window. Both listings are checked against the beginner guide.
+- [Explore the projects](examples/README.md). Orbital Crossing now supports a
+  return trip. Sun Court adds a courtyard and keeps the original open room under
+  `--practice`. Firefly Grove tracks nine pickups and supports restart. Motion
+  Vectors adds a measured orbit and manual thrust experiments.
+
 ### Runtime changes and migration
 
 - Use `add_fixed_system_for` and the matching scoped registration methods for

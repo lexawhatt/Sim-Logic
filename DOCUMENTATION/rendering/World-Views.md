@@ -2,17 +2,29 @@
 
 [Documentation](../README.md) / Rendering
 
-**[Local setup](../Getting-Started.md#use-the-development-branch)** - enable `desktop`.
-Run the example below and pan while paused. The primary view changes
-without advancing the simulation. Check `omitted_views()` if the secondary
-views disappear at higher display resolutions.
+Show a scene through three cameras while the game advances just once.
+From the [development checkout](../Getting-Started.md#use-the-development-branch)
+run this with the default `desktop` feature.
 
-The 0.4 development branch uses the sibling Engine 0.7.0 checkout.
-Use that same path for any direct Engine dependency in your application.
-The [example](../../examples/world_views/main.rs) uses only public Logic APIs.
-Run `cargo run --locked --example world_views` in this checkout. Press Enter
-to replace the World, Space to pause, arrows to pan while paused, Q/E to zoom,
-and left click to mark a point. Escape exits.
+```bash
+cargo run --locked --example world_views
+```
+
+Look for the rectangular inset on the left and the tilted view on the
+right. Press Space to freeze the animation. While paused, pan the primary
+camera with the arrows, zoom with Q/E and left-click in the main view to
+mark a World point. Pan again. The mark moves with the scene and the HUD
+stays in the corner. Enter replaces the World. Escape exits.
+
+Read [game.rs](../../examples/world_views/game.rs) for animation and the
+paused editor camera, then [main.rs](../../examples/world_views/main.rs) for
+drawing. In `pass.add_view`, change the last layer from `Layer::DEFAULT` to
+`Layer::FOREGROUND`. The red markers should now also appear in the left
+inset. Only the filter for that camera changed.
+
+The example uses only public Logic APIs. If you depend on Engine directly,
+use the same sibling Engine 0.7.0 path as Logic. If insets disappear at high
+resolutions, check [the target budget and omission report](#limits-and-diagnostics).
 
 ## One snapshot, multiple cameras
 
@@ -98,3 +110,6 @@ accumulate across completed compositions. If the callback fails,
 error and the completed logical report for that exact frame. These counters
 do not measure latency or total device memory. The public [headless tests](../../tests/world_views.rs)
 exercise pause, picking, animation and replacement without a GPU.
+
+For a single camera following a player, see [camera following](../guides/Movement-and-Collision.md#follow-a-moving-entity).
+For a panel shared by every view, draw [one screen HUD](Screen-HUD.md).

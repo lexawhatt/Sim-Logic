@@ -2,25 +2,33 @@
 
 [Documentation](../README.md) / Rendering
 
-**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults and add `headless-text`.
-Keep defaults and add `text` for the window below. Look for both Latin
-and Cyrillic, then try another font in the headless program. A missing
-glyph can fail shaping even if the font file is valid.
-
-Register a font once, then put a `ScreenTextVisual` on an entity. Sim;Logic
-owns its application identity, label values, ordering, and desktop cache.
-Sim;Engine shapes the text, rasterizes glyphs, and renders it. There is no
-second font renderer hidden in Logic.
-
-Enable the optional `text` feature:
+Draw a greeting and a live counter from the same font. In the
+[development checkout](../Getting-Started.md#use-the-development-branch),
+keep the default `desktop` feature and add `text` for windowed labels.
 
 ```bash
-cargo run --release --features text --example text_labels
+cargo run --locked --features text --example text_labels
 ```
 
-The [example](../../examples/text_labels/main.rs) includes a licensed DejaVu
-font. The library does not discover, download, or bundle a default font into
-your application. Supply trusted TTF/OTF bytes and follow that font's license.
+Look for `Hello, world!  Привет, мир!` and the changing seconds counter.
+Space pauses the counter while the green line keeps moving. Resume
+before pressing Enter to change Worlds. Escape exits.
+
+Open [scene.rs](../../examples/text_labels/scene.rs). In `update`, compare
+`Label::Counter`, which changes the string, with `Label::Moving`, which
+changes only position and tint. Change the latter's `75.0` to `25.0` to
+shorten the travel distance without changing the letters.
+
+To display a label, register a font, set [the label limits](#fonts-and-limits)
+and spawn a `ScreenTextVisual` with that font and a position. Sim;Engine
+**shapes** the string by choosing glyphs and their positions, then rasterizes
+those glyphs into pixels for drawing. A valid font can still lack a particular
+glyph. The [text entry example](../guides/Text-Entry.md#native-probe) shows
+how to keep user input intact while displaying a replacement symbol.
+
+The [example](../../examples/text_labels/main.rs) includes licensed DejaVu
+Sans. Supply trusted TTF/OTF bytes for your own application and follow the
+font's license. The library does not discover or download a default font.
 
 ## A complete headless label
 
@@ -31,8 +39,8 @@ managed labels, shaping, metrics, and extraction without compiling wgpu or winit
 The existing `text` feature includes this CPU path plus Engine's GPU text bridge;
 use it with the default desktop feature for native drawing. `text` without
 default features still compiles GPU dependencies, as before. Desktop plus only
-`headless-text` reports `TextFeatureRequired` if a frame contains labels, rather
-than silently dropping them.
+`headless-text` reports `TextFeatureRequired` when asked to present a
+visible label.
 For CPU font loading/shaping/rasterization primitives alone, use
 `--no-default-features --features fonts`. That separate feature does not
 enable labels, desktop hosting or GPU dependencies.

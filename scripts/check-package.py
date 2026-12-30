@@ -34,6 +34,8 @@ for entry in entries:
     names.add(str(relative))
 
 required = {
+    "examples/first_light.rs", "examples/first_tick.rs", "examples/README.md",
+    "examples/assets/brand/sim-logic.svg", "examples/assets/brand/favicon.svg",
     "examples/two_worlds.rs", "scripts/check-core.sh", "scripts/check-performance.sh",
     "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE",
     "src/lib.rs", "tests/assets/text/DejaVuSans.ttf", "tests/assets/text/LICENSE-DejaVu.txt",
