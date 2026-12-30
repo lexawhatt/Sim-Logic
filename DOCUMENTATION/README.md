@@ -23,6 +23,19 @@ and Rust 1.95 or later.
 Each lesson includes an experiment. Change one thing, predict the result and
 run it again. If the result surprises you, start with the [troubleshooting table](Getting-Started.md#first-errors-to-investigate).
 
+## Build a game
+
+These four projects are independent. Pick one, play a round and follow a
+single input through the rules to the image. Start from the
+[launch commands](../examples/README.md#playable-games) or open a guide.
+
+| Project | First experiment | Verify the result |
+| --- | --- | --- |
+| [Rift Surge](examples/Rift-Surge.md) | Fire through a gap, then aim at a pillar. Which shots land? | [Combat tests](../tests/rift_surge.rs) |
+| [Breakshift](examples/Breakshift.md) | Remove a support. Is the workshop still connected to the ground? | [Collapse tests](../tests/breakshift.rs) |
+| [Orbit Atlas](examples/Orbit-Atlas.md) | Fly past a planet, then brake and survey it. | [Flight tests](../tests/orbit_atlas.rs) |
+| [Borderlines](examples/Borderlines.md) | Cut a road back to the capital. Can the province still supply the army? | [Campaign tests](../tests/borderlines.rs) |
+
 ## Application guides
 
 | I want to... | Read | Start in the code |

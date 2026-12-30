@@ -197,6 +197,26 @@ name = "layered_view"
 path = "examples/layered_view/main.rs"
 required-features = ["desktop", "text"]
 
+[[example]]
+name = "rift_surge"
+path = "examples/rift_surge/main.rs"
+required-features = ["desktop", "text"]
+
+[[example]]
+name = "breakshift"
+path = "examples/breakshift/main.rs"
+required-features = ["desktop", "text"]
+
+[[example]]
+name = "orbit_atlas"
+path = "examples/orbit_atlas/main.rs"
+required-features = ["desktop", "text"]
+
+[[example]]
+name = "borderlines"
+path = "examples/borderlines/main.rs"
+required-features = ["desktop", "text"]
+
 [[bench]]
 name = "transition_requests"
 harness = false

@@ -7,7 +7,7 @@ Run the commands below from the Sim-Logic directory with the
 For a new Cargo project, use the [single-file introduction](../DOCUMENTATION/Getting-Started.md#first-light).
 The source links open the files to read first.
 
-[First steps](#first-steps) · [Interactive lessons](#interactive-lessons) · [Game rules](#game-rules) · [Windows and input](#windows-and-input) · [Drawing](#drawing) · [Full applications](#full-applications)
+[First steps](#first-steps) · [Interactive lessons](#interactive-lessons) · [Playable games](#playable-games) · [Game rules](#game-rules) · [Windows and input](#windows-and-input) · [Drawing](#drawing) · [Full applications](#full-applications)
 
 ## First steps
 
@@ -32,6 +32,19 @@ In each directory, start in `main.rs` for the window and `game.rs` for the rules
 | ![A fox surrounded by nine gold coins](assets/gallery/coin_pickup.png) | ![Two measured vectors and a trail](assets/gallery/acceleration_vectors.png) |
 | `cargo run --locked --example coin_pickup` | `cargo run --locked --example acceleration_vectors` |
 | [Events and commands](coin_pickup/game.rs) · Collect one coin and watch the counter. | [Acceleration and velocity](acceleration_vectors/game.rs) · Release the keys and watch the body coast. |
+
+## Playable games
+
+Each game uses the desktop and text features. These commands build optimized
+binaries. The first build may take several minutes. Press Esc to exit.
+The linked guides include a test you can run without a graphics device.
+
+| Guide | Run | Where to change the rules |
+| --- | --- | --- |
+| [Rift Surge](../DOCUMENTATION/examples/Rift-Surge.md) | `cargo run --locked --release --features text --example rift_surge` | [Combat](rift_surge/combat.rs) · Change the magazine size and time a reload. |
+| [Breakshift](../DOCUMENTATION/examples/Breakshift.md) | `cargo run --locked --release --features text --example breakshift` | [Demolition](breakshift/model.rs) · Change the blast radius and compare cargo losses. |
+| [Orbit Atlas](../DOCUMENTATION/examples/Orbit-Atlas.md) | `cargo run --locked --release --features text --example orbit_atlas` | [Flight](orbit_atlas/game.rs) · Try scanning a planet at a higher speed. |
+| [Borderlines](../DOCUMENTATION/examples/Borderlines.md) | `cargo run --locked --release --features text --example borderlines` | [Campaign](borderlines/campaign.rs) · Slow down convoys and try to defend two fronts. |
 
 ## Game rules
 

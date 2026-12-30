@@ -23,6 +23,9 @@ contain documented breaking changes.
   return trip. Sun Court adds a courtyard and keeps the original open room under
   `--practice`. Firefly Grove tracks nine pickups and supports restart. Motion
   Vectors adds a measured orbit and manual thrust experiments.
+- Added [four playable games](examples/README.md#playable-games) with illustrated
+  guides and headless tests. Fight drones in Rift Surge, salvage a dock in
+  Breakshift, survey nine planets in Orbit Atlas or command a faction in Borderlines.
 
 ### Runtime changes and migration
 

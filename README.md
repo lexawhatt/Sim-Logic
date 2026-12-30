@@ -5,11 +5,24 @@ Give an object a shape and a movement rule. Sim;Logic opens a window, reads
 input and advances your world. [Sim;Engine](https://github.com/lexawhatt/Sim-Engine)
 draws it. You can run the same rules in a test without a window or GPU.
 
-[Start here](#quick-start) · [Installation](#install-the-published-version) · [Lessons](#gallery) · [All examples](examples/README.md) · [Handbook](DOCUMENTATION/README.md) · [Changelog](CHANGELOG.md)
+[Start here](#quick-start) · [Installation](#install-the-published-version) · [Games](#gallery) · [Lessons](#interactive-lessons) · [All examples](examples/README.md) · [Handbook](DOCUMENTATION/README.md) · [Changelog](CHANGELOG.md)
 
 **Rust 1.95+** · **Linux / Vulkan tested** · **MIT or Apache-2.0**
 
 ## Gallery
+
+### Four playable games
+
+| [Rift Surge](DOCUMENTATION/examples/Rift-Surge.md) · First-person arena | [Breakshift](DOCUMENTATION/examples/Breakshift.md) · Voxel demolition |
+| --- | --- |
+| [![Drones guarding an industrial portal](examples/assets/gallery/rift_surge.png)](DOCUMENTATION/examples/Rift-Surge.md) | [![A salvage rover on a dock with three workshops](examples/assets/gallery/breakshift.png)](DOCUMENTATION/examples/Breakshift.md) |
+| **[Orbit Atlas](DOCUMENTATION/examples/Orbit-Atlas.md)** · Space exploration | **[Borderlines](DOCUMENTATION/examples/Borderlines.md)** · Real-time strategy |
+| [![A ship approaching a ringed planet](examples/assets/gallery/orbit_atlas.png)](DOCUMENTATION/examples/Orbit-Atlas.md) | [![Four factions on a map of the Meridian Coast](examples/assets/gallery/borderlines.png)](DOCUMENTATION/examples/Borderlines.md) |
+
+Pick a game for its controls, source files and first experiment.
+The [project catalog](examples/README.md#playable-games) lists all four launch commands.
+
+### Interactive lessons
 
 | [Orbital Crossing](DOCUMENTATION/examples/Moving-Ball.md) · Switch worlds | [Sun Court](DOCUMENTATION/examples/Rectangle-Room.md) · Test a move |
 | --- | --- |

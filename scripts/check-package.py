@@ -41,6 +41,12 @@ required = {
     "src/lib.rs", "tests/assets/text/DejaVuSans.ttf", "tests/assets/text/LICENSE-DejaVu.txt",
     "src/rendering/easter_eggs/assets/ferris.png", "src/rendering/easter_eggs/assets/README.md",
 }
+for game in ("rift_surge", "breakshift", "orbit_atlas", "borderlines"):
+    guide = game.replace("_", "-").title()
+    required.update({
+        f"examples/{game}/main.rs", f"examples/assets/gallery/{game}.png",
+        f"DOCUMENTATION/examples/{guide}.md", f"tests/{game}.rs",
+    })
 if missing := required - names:
     raise SystemExit(f"Missing package files: {sorted(missing)}")
 print(f"Package contents: {len(names)} files, {archive.stat().st_size} compressed bytes; "
