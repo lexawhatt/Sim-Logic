@@ -4,9 +4,9 @@
 
 **New to Sim;Logic?** [Open your first window](Getting-Started.md#first-light)
 or [run a tick in the terminal](Getting-Started.md#a-complete-headless-program).
-Both lessons work in a new Rust project with the published library.
-For the rest of this handbook, use the [development checkout](Getting-Started.md#use-the-development-branch)
-and Rust 1.95 or later.
+Both lessons work in a new Rust project with `sim-logic = "0.4.0"`.
+To run the bundled examples, open the [Sim;Logic source directory](Getting-Started.md#use-the-development-branch)
+with Rust 1.95 or later. Cargo fetches Engine 0.7.0 from crates.io.
 
 ## Start here
 

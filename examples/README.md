@@ -2,8 +2,8 @@
 
 [Home](../README.md) / [Handbook](../DOCUMENTATION/README.md) / Projects
 
-Run the commands below from the Sim-Logic directory with the
-[matching Engine checkout](../DOCUMENTATION/Getting-Started.md#use-the-development-branch).
+Run the commands below from the [Sim;Logic source directory](../DOCUMENTATION/Getting-Started.md#use-the-development-branch).
+Cargo fetches the matching Engine from crates.io.
 For a new Cargo project, use the [single-file introduction](../DOCUMENTATION/Getting-Started.md#first-light).
 The source links open the files to read first.
 

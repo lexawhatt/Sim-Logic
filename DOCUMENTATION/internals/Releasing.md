@@ -2,18 +2,15 @@
 
 [Documentation](../README.md) / Internals
 
-Start with the [matching revisions](../Getting-Started.md#use-the-development-branch).
-Development Logic 0.4.0-dev.1 uses a local Engine 0.7.0. The package substitutes
-the registry version for this path. Verify that the exact dependency is available
-and repeat the tests with the unpacked archive before release.
-The last published version is **Logic 0.3.0**, using registry **sim-engine = 0.6.0**,
-pinned exactly without a path dependency. Version strings do not establish
-publication or qualification. The commands below prepare and verify a release;
-publication and tagging are separate actions on the tested commit.
+Start with the [Sim;Logic sources](../Getting-Started.md#use-the-development-branch).
+Logic 0.4.0 pins `sim-engine = "=0.7.0"` from crates.io. Both the checkout
+and the Cargo package use that same dependency. Verify the version, registry
+source and checksum in `Cargo.lock`, then repeat the tests from an unpacked
+archive. Publish and tag only the tested commit after release approval.
 
 ## Continuous checks
 
-Each push and pull request runs two Linux jobs with a pinned sibling Engine.
+Each push and pull request runs two Linux jobs with the locked dependencies.
 Run `bash scripts/check-core.sh` to test headless Logic and its independent
 budget consumer. Run `bash scripts/check-performance.sh` to check warm input
 allocations, fixed overlap work and transition resolution in optimized builds.
@@ -22,14 +19,16 @@ The full local checks below also run both scripts.
 
 ## Engine and consumer release evidence
 
+The following evidence covers the Logic 0.3 release.
+
 Engine 0.6.0 is published at `aa25e4a18c62bf75ec7ffada93591ad566bf56d5`,
 tag `v0.6.0`; its crate SHA256 is
 `aff386148086f164173f15d1d0ef999af327a6dafcdb9311b15a369e0a6b29f5`.
 Its functional/CI gates passed. Its full release wrapper did not pass the
 performance gate; the maintainer explicitly accepted a performance-unqualified
-release. That exception is not a Logic performance result. This
-Logic update and its [overlay qualification](../guides/Desktop-Overlay.md#native-qualification)
-do not establish consumer acceptance or publication.
+release. That exception applied only to Engine 0.6.0. The December 10
+[overlay qualification](../guides/Desktop-Overlay.md#native-qualification)
+covers the documented test setup for Logic 0.3.
 
 The following evidence is historical and applies to Logic 0.2 only:
 

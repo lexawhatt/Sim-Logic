@@ -3,17 +3,16 @@
 User-visible changes to Sim;Logic. This project is pre-1.0; minor releases may
 contain documented breaking changes.
 
-## 0.4.0-dev.1 - Unreleased
+## 0.4.0 - 2026-12-30
+
+This release uses Sim;Engine 0.7.0 from crates.io. Cargo fetches it for
+both the library and the examples. No Engine checkout is required.
 
 - Added ordered fixed input, the last presented camera on mouse edges and
   optional profile replacement with exclusive button capture.
 - Added interpolated World atlas sprites and a desktop preparation callback
   for a presentation camera, extra geometry and up to two filtered 2D views.
   See [World views](DOCUMENTATION/rendering/World-Views.md).
-- This branch requires the sibling Sim-Engine 0.7.0 working source.
-  Direct Engine users must resolve that same checkout. Handle new World
-  sprite extraction, desktop image preparation and callback error variants
-  in exhaustive matches.
 
 ### Learning Sim;Logic
 
@@ -32,6 +31,12 @@ contain documented breaking changes.
 
 ### Runtime changes and migration
 
+- Update your dependency to `sim-logic = "0.4.0"`. A `0.3` requirement stays
+  on the previous minor version. Remove local Engine patches and use the
+  same crates.io source and exact version (`=0.7.0`) for direct Engine imports.
+  Refresh your lockfile and check `cargo tree -i sim-engine`.
+- Handle new World sprite extraction, desktop image preparation and callback
+  error variants in exhaustive matches.
 - Use `add_fixed_system_for` and the matching scoped registration methods for
   Systems tied to one World. Missing required Resources now reject a candidate
   before activation. Use `Option<Res<T>>` for optional data and derive

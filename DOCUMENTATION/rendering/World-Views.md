@@ -23,7 +23,7 @@ drawing. In `pass.add_view`, change the last layer from `Layer::DEFAULT` to
 inset. Only the filter for that camera changed.
 
 The example uses only public Logic APIs. If you depend on Engine directly,
-use the same sibling Engine 0.7.0 path as Logic. If insets disappear at high
+use `sim-engine = "=0.7.0"` from crates.io. If insets disappear at high
 resolutions, check [the target budget and omission report](#limits-and-diagnostics).
 
 ## One snapshot, multiple cameras

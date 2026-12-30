@@ -6,11 +6,9 @@ Move a ball into a ring, then find out how far it travels in one tick.
 You need Rust 1.95 or newer and Cargo. The first lesson uses a window.
 [Skip to the terminal version](#a-complete-headless-program) if you have no display.
 
-**Choose one way to begin.** If you have a checkout, use the
-[development setup](#use-the-development-branch) and run
-`cargo run --locked --example first_light` from its root. Otherwise start below.
-The first two single-file programs work on both versions. Later lessons use
-the development checkout.
+**Already have the [Sim;Logic sources](#use-the-development-branch)?** Run
+`cargo run --locked --example first_light` from the project root.
+To write the same program in a new project, start below.
 
 ## First light
 
@@ -31,7 +29,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-sim-logic = "0.3.0"
+sim-logic = "0.4.0"
 ```
 
 Replace `src/main.rs` with [first_light.rs](../examples/first_light.rs).
@@ -124,7 +122,7 @@ To use a separate project, create it with `cargo new --bin first_tick`.
 In its `Cargo.toml`, add the following line under the existing `[dependencies]`.
 
 ```toml
-sim-logic = { version = "0.3.0", default-features = false }
+sim-logic = { version = "0.4.0", default-features = false }
 ```
 
 Copy [first_tick.rs](../examples/first_tick.rs) into `src/main.rs` and run
@@ -213,8 +211,8 @@ An interpolated drawing can trail that position by one tick.
 
 A rejected frame never starts. An accepted frame may still fail in a system
 or while preparing its snapshot. That is why the program checks both the
-outcome and `report.failure()`. For a fresh snapshot from this call on the
-development branch, see [frame results](guides/Runtime.md#drawing-and-diagnosing-failures).
+outcome and `report.failure()`. For a fresh snapshot from this call,
+see [frame results](guides/Runtime.md#drawing-and-diagnosing-failures).
 
 ## Put the same setup in a window
 
@@ -225,7 +223,7 @@ Press D again. The desktop host now reads the keyboard and advances time.
 
 ## Try an existing application
 
-Open the [development checkout](#use-the-development-branch). Run commands
+Open the [Sim;Logic sources](#use-the-development-branch). Run commands
 from the Sim-Logic directory for the rest of this guide.
 
 ```sh
@@ -289,54 +287,40 @@ For tools, try `screen_hud`, `image_board`, `text_entry` and `world_views`.
 
 ## Use the development branch
 
-These guides target **Logic 0.4.0-dev.1** and a sibling **Engine 0.7.0**.
-The folder names matter. Cargo follows the path `../Sim-Engine` from
-the Sim-Logic checkout even when the window feature is disabled.
+For the examples in this guide, use the **Sim;Logic 0.4.0** sources.
+If you already extracted the source archive, open the folder containing
+`Cargo.toml` and `examples/`. Otherwise clone the release tag.
 
-```text
-Rust/
-  Sim-Engine/   v0.7.0
-  Sim-Logic/    feature/portals-runtime
-  my_app/       optional project
+```sh
+git clone --branch v0.4.0 https://github.com/lexawhatt/Sim-Logic.git
+cd Sim-Logic
 ```
 
-For a fresh Engine checkout, run
-`git clone --branch v0.7.0 https://github.com/lexawhatt/Sim-Engine.git`
-from the parent folder. If you already have both repositories, inspect the
-versions before changing anything. The Engine revision for this guide is
-`204786de36c0a2a20ae7a76f0dd3da88d9df55f0`. Use the Logic revision
-containing this guide. The library API used here builds on
-`736fe1e80b6c8624d6c1f9dd3b8daff4a52aa4a7`.
+To follow ongoing development, clone the `master` branch instead.
+Run these checks from the Sim-Logic directory in either case.
 
-From the Sim-Logic directory run these checks.
-
-```bash
-git rev-parse HEAD
-git -C ../Sim-Engine rev-parse HEAD
+```sh
 cargo tree --locked -i sim-engine
 cargo check --locked --no-default-features
 ```
 
-Expect one `sim-engine v0.7.0` from that path. Record both full revisions
-when sharing a result. With Git archives, record their source revisions and
-skip the Git commands. To work on the library, follow [one frame](internals/Code-Layout.md#the-shared-application-runner)
-and run [the local checks](internals/Releasing.md#repeatable-local-checks).
+For 0.4.0, expect one `sim-engine v0.7.0` from crates.io. The first build
+downloads the dependencies. You only need the Sim;Logic sources.
 
-For a separate project next to these directories, put the following in its
-`Cargo.toml`. Add features to this entry as needed. Repository example commands
-run in `Sim-Logic`, while `cargo run` for your own code runs in your project.
+To try local library edits in another application, place its project folder
+next to `Sim-Logic`. Use this dependency in the application's `Cargo.toml`.
 
 ```toml
 [dependencies]
 sim-logic = { path = "../Sim-Logic", default-features = false }
 ```
 
-For desktop use remove `default-features = false`.
+Remove `default-features = false` to open a window. If you prefer to use
+crates.io, follow the [installation instructions](../README.md#install-the-published-version).
+Direct Engine imports must use the same registry source and version as Logic.
 
-The [published installation](../README.md#install-the-published-version)
-uses registry Logic 0.3.0 and Engine 0.6.0. The development APIs below can
-differ. Prefer types from `sim_logic::prelude`. If your application also
-depends directly on Engine, match both its exact version and source.
+To work on the library, [trace one frame](internals/Code-Layout.md#the-shared-application-runner)
+and run [the local checks](internals/Releasing.md#repeatable-local-checks).
 
 ### Find the imports for a task
 
@@ -374,7 +358,7 @@ rendering a glyph. See [text entry](guides/Text-Entry.md) and [labels](rendering
 
 | Symptom | What to check |
 | --- | --- |
-| Missing Sim-Engine directory or mismatched version | Check the two sibling folder names and the exact Engine version in the development setup. |
+| Cargo still looks for `../Sim-Engine` | Check that you have Logic 0.4.0 and remove any old path override for Engine. Run `cargo tree -i sim-engine` to verify the source. |
 | No display or usable GPU | Run `first_tick` with `--no-default-features`. It only needs CPU support. |
 | Ball does not move | Focus the window. Check the key binding, movement component and movement System. |
 | `MissingActiveCamera` | Spawn exactly one enabled 2D camera, including in each candidate World. |

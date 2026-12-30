@@ -91,9 +91,9 @@ standard approved components; no extra component approval is needed.
 
 ## Host-built meshes and editable chunks
 
-Use the [development dependency](../Getting-Started.md#use-the-development-branch)
-for the imports below. Its prelude includes `Mesh3d`, `TextureAddressMode3d`
-and `TextureUvTransform3d`. The older registry Logic 0.3 needs a direct
+The [Logic 0.4 prelude](../Getting-Started.md#find-the-imports-for-a-task)
+includes `Mesh3d`, `TextureAddressMode3d` and `TextureUvTransform3d`.
+If you maintain an application on Logic 0.3, it needs a direct
 `sim-engine = { version = "=0.6.0", default-features = false }` dependency
 and `use sim_engine::Mesh3d;` for mesh construction.
 

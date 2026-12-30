@@ -13,6 +13,12 @@ draws it. You can run the same rules in a test without a window or GPU.
 
 ### Four playable games
 
+[Download the Linux arcade](https://github.com/lexawhatt/Sim-Logic/releases/download/v0.4.0/Sim-Logic-Arcade.zip)
+or [get the offline handbook](https://github.com/lexawhatt/Sim-Logic/releases/download/v0.4.0/Sim-Logic-Start.html).
+Extract the ZIP and run `./Play.sh`. Press **F2** for the selected game's guide.
+See the [release notes](https://github.com/lexawhatt/Sim-Logic/releases/tag/v0.4.0)
+for system requirements.
+
 | [Rift Surge](DOCUMENTATION/examples/Rift-Surge.md) · Rocket jumps and air control | [Breakshift](DOCUMENTATION/examples/Breakshift.md) · First-person demolition |
 | --- | --- |
 | [![Drones between the foundry landing pads](examples/assets/gallery/rift_surge.png)](DOCUMENTATION/examples/Rift-Surge.md) | [![A drill aimed at the workshop supports under the dispatch office](examples/assets/gallery/breakshift.png)](DOCUMENTATION/examples/Breakshift.md) |
@@ -35,8 +41,8 @@ and a way to check what changed.
 
 ## Quick start
 
-**Already have this checkout?** Place [Sim;Engine 0.7.0](DOCUMENTATION/Getting-Started.md#use-the-development-branch)
-next to it. Run either command from the Sim-Logic directory.
+Run either command from the [Sim;Logic source directory](DOCUMENTATION/Getting-Started.md#use-the-development-branch).
+Cargo downloads Sim;Engine 0.7.0 on the first build.
 
 ```sh
 cargo run --locked --example first_light
@@ -48,8 +54,7 @@ the arrow keys. Close the window to finish. **First tick** runs in a terminal
 and prints `One tick: x = 0.08, y = 0.00`.
 
 **Starting a new project?** The [first lesson](DOCUMENTATION/Getting-Started.md)
-includes a complete Cargo manifest and one Rust file. It works with the published
-library as well as the development checkout.
+includes a complete Cargo manifest and one Rust file.
 
 ## Install the published version
 
@@ -57,19 +62,17 @@ Add this to your application's `Cargo.toml` for a windowed application.
 
 ```toml
 [dependencies]
-sim-logic = "0.3.0"
+sim-logic = "0.4.0"
 ```
 
 For a terminal program or a test, use
-`sim-logic = { version = "0.3.0", default-features = false }` instead.
+`sim-logic = { version = "0.4.0", default-features = false }` instead.
 
-| Source | Sim;Logic | Sim;Engine |
-| --- | --- | --- |
-| [crates.io](https://crates.io/crates/sim-logic/0.3.0) | 0.3.0 | Registry 0.6.0 |
-| This branch | 0.4.0-dev.1 | Sibling `../Sim-Engine` at 0.7.0 |
-
+[Sim;Logic 0.4.0](https://crates.io/crates/sim-logic/0.4.0) pins
+[Sim;Engine 0.7.0](https://crates.io/crates/sim-engine/0.7.0) from crates.io.
 Most applications only need `sim_logic::prelude::*`. If you import Engine
-directly, use the same version **and source** as Logic.
+directly, use `sim-engine = { version = "=0.7.0", default-features = false }`.
+When upgrading from 0.3, read the [migration notes](CHANGELOG.md#runtime-changes-and-migration).
 [Choose features](DOCUMENTATION/Getting-Started.md#choose-the-feature-set) for
 text, audio, headless use and desktop rendering.
 

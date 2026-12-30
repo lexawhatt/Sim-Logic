@@ -25,8 +25,8 @@ Logic neither installs them nor confirms their presence. The host does not
 search for another application, inspect its process or follow its window
 geometry. A misspelled output name stops startup with `MonitorUnavailable`.
 
-Overlay support starts at Logic 0.3. The published 0.3 host uses registry
-Engine 0.6.0 for alpha composition. Ordinary desktop windows stay opaque.
+Overlay support started in Logic 0.3 with Engine 0.6.0. Logic 0.4 uses
+Engine 0.7.0 for alpha composition. Ordinary desktop windows stay opaque.
 
 ## Configure and run
 
