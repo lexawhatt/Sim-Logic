@@ -38,13 +38,15 @@ In each directory, start in `main.rs` for the window and `game.rs` for the rules
 Each game uses the desktop and text features. These commands build optimized
 binaries. The first build may take several minutes. Press Esc to exit.
 The linked guides include a test you can run without a graphics device.
+For [sound effects](../DOCUMENTATION/guides/Audio-Output.md#sound-effects-in-the-games),
+change `--features text` to `--features text,audio`.
 
 | Guide | Run | Where to change the rules |
 | --- | --- | --- |
 | [Rift Surge](../DOCUMENTATION/examples/Rift-Surge.md) | `cargo run --locked --release --features text --example rift_surge` | [Combat](rift_surge/combat.rs) · Change the magazine size and time a reload. |
 | [Breakshift](../DOCUMENTATION/examples/Breakshift.md) | `cargo run --locked --release --features text --example breakshift` | [Demolition](breakshift/model.rs) · Change the blast radius and compare cargo losses. |
-| [Orbit Atlas](../DOCUMENTATION/examples/Orbit-Atlas.md) | `cargo run --locked --release --features text --example orbit_atlas` | [Flight](orbit_atlas/game.rs) · Try scanning a planet at a higher speed. |
-| [Borderlines](../DOCUMENTATION/examples/Borderlines.md) | `cargo run --locked --release --features text --example borderlines` | [Campaign](borderlines/campaign.rs) · Slow down convoys and try to defend two fronts. |
+| [Orbit Atlas](../DOCUMENTATION/examples/Orbit-Atlas.md) | `cargo run --locked --release --features text --example orbit_atlas` | [Flight](orbit_atlas/game.rs) · Change the speed scale, then compare a planet approach with interstellar flight. |
+| [Borderlines](../DOCUMENTATION/examples/Borderlines.md) | `cargo run --locked --release --features text --example borderlines` | [Campaign](borderlines/campaign.rs) · Compare a small opening attack with a large one. Watch the reserve grow back. |
 
 ## Game rules
 

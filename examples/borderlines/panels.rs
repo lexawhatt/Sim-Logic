@@ -1,321 +1,161 @@
-//! The controls use the same rectangles as hit testing in game.rs.
-
+//! Keep the center of the chart free for borders and balances.
 use super::*;
 
-pub(super) fn paint(
-    canvas: &mut Canvas,
-    game: &Campaign,
-    map: &Atlas,
-    hover: Option<Target>,
-) -> LogicResult {
-    let player = game.tiles[game.selected];
-    let title = match game.phase {
-        Phase::Ready => "PLAY",
-        Phase::Running => "PAUSE",
-        Phase::Paused => "RESUME",
-        Phase::Victory => "VICTORY",
-        Phase::Defeat => "DEFEAT",
-    };
-    canvas.rect(0., 0., 1280., TOP, INK, 0.)?;
-    canvas.rect(960., TOP, 320., 576., PANEL, 0.)?;
-    canvas.rect(0., 648., 1280., 72., INK, 0.)?;
-    canvas.rect(0., TOP - 2., 1280., 2., RULE, 0.)?;
-    canvas.rect(0., 648., 1280., 2., RULE, 0.)?;
-
-    // Standards flying above the three battlements.
-    for (i, h) in [21., 33., 26.].into_iter().enumerate() {
-        canvas.rect(
-            24. + i as f32 * 10.,
-            51. - h,
-            7.,
-            h,
-            if i == 1 { GOLD } else { COLORS[PLAYER] },
-            1.,
-        )?;
-    }
-    canvas.text(67., 44., LARGE, Left, PAPER, "BORDERLINES");
-    for (x, title, value) in [
-        (281., "YOUR ARMY", game.army_size(PLAYER).to_string()),
-        (
-            423.,
-            "STEEL",
-            format!("{}  +{}/day", game.steel[PLAYER], game.income(PLAYER)),
-        ),
-        (
-            581.,
-            "SUPPLY",
-            format!("{} / {GOAL} linked", game.linked_count(PLAYER)),
-        ),
-        (724., "DAY", format!("{:02}", 1 + game.tick / DAY)),
-    ] {
-        canvas.rect(x - 20., 17., 1., 37., RULE, 0.)?;
-        canvas.text(x, 29., SMALL, Left, MUTED, title);
-        canvas.text(x, 52., BODY, Left, PAPER, value);
-    }
-    let progress = (game.tick % DAY) as f32 / DAY as f32;
-    canvas.rect(724., 59., 64., 2., RULE, 0.)?;
-    canvas.rect(724., 59., (64. * progress).max(1.), 2., GOLD, 0.)?;
-
-    let center = Vec2::new(64., TOP + 59.);
-    for i in 0..8 {
-        let angle = std::f32::consts::FRAC_PI_4 * i as f32;
-        let direction = Vec2::new(angle.sin(), -angle.cos());
-        let length = if i % 2 == 0 { 23. } else { 12. };
-        canvas.line(
-            center,
-            center + direction * length,
-            if i == 0 { 3. } else { 1. },
-            if i == 0 { GOLD } else { MUTED },
-        )?;
-    }
-    canvas.text(64., TOP + 29., SMALL, Center, GOLD, "N");
-    canvas.text(24., 625., SMALL, Left, MUTED, "MERIDIAN COAST");
-
-    // Inspect a province. A permanent race table survives a change of selection.
-    let status = if game.finished() {
-        "CAMPAIGN OVER"
-    } else if game.selected == CAPITALS[PLAYER] {
-        "YOUR CAPITAL"
-    } else if player.linked {
-        "YOUR PROVINCE"
-    } else {
-        "SUPPLY CUT"
-    };
-    canvas.text(984., 103., SMALL, Left, COLORS[PLAYER], status);
+pub(super) fn paint(canvas: &mut Canvas, game: &Campaign, map: &Atlas) -> LogicResult {
+    let count = game.area[PLAYER];
+    let share = |area: usize| format!("{:.1}%", area as f32 * 100. / map.size as f32);
+    let mut rank: [usize; SIDES] = std::array::from_fn(|i| i);
+    rank.sort_by_key(|&i| std::cmp::Reverse(game.area[i]));
+    let place = rank.iter().position(|&i| i == PLAYER).unwrap() + 1;
+    let alive = SIDES - game.eliminated as usize;
+    let clock = game.tick / SECOND;
+    canvas.text(23., 37., LARGE, Left, PAPER, "BORDERLINES");
+    canvas.text(24., 60., SMALL, Left, MUTED, "M E R I D I A N   C O A S T");
+    canvas.rect(24., 76., 165., 2., RULE, 0.)?;
+    canvas.rect(
+        24.,
+        76.,
+        (count as f32 / map.size as f32 * 165. * 100. / GOAL as f32).min(165.),
+        2.,
+        COLORS[PLAYER],
+        0.,
+    )?;
     canvas.text(
-        1256.,
-        103.,
-        SMALL,
-        Right,
-        MUTED,
-        if player.mill && player.linked {
-            "MILL  +3"
-        } else if player.mill {
-            "MILL IDLE"
-        } else {
-            "NO MILL"
-        },
+        23.,
+        102.,
+        BODY,
+        Left,
+        COLORS[PLAYER],
+        format!("{}   /   {GOAL}% to win", share(count)),
     );
     canvas.text(
-        984.,
-        139.,
-        LARGE,
+        23.,
+        126.,
+        SMALL,
         Left,
         PAPER,
-        if game.finished() {
-            title
-        } else {
-            TOWNS[game.selected].0
-        },
+        format!("{:02}:{:02}      {alive} alive", clock / 60, clock % 60),
+    );
+
+    canvas.rect(1030., 17., 230., 143., INK, 0.)?;
+    canvas.rect(1030., 17., 3., 143., COLORS[PLAYER], 0.)?;
+    canvas.text(1048., 41., SMALL, Left, MUTED, "COAST LEADERS");
+    canvas.text(
+        1245.,
+        41.,
+        SMALL,
+        Right,
+        COLORS[PLAYER],
+        format!("YOU   #{place}"),
+    );
+    for (row, &side) in rank.iter().take(4).enumerate() {
+        if game.area[side] == 0 {
+            break;
+        }
+        let y = 69. + row as f32 * 25.;
+        canvas.rect(1048., y - 11., 11., 11., COLORS[side], 0.)?;
+        canvas.text(1071., y, BODY, Left, COLORS[side], NAMES[side]);
+        canvas.text(1245., y, BODY, Right, PAPER, share(game.area[side]));
+    }
+    canvas.rect(0., 640., 1280., 80., INK, 0.)?;
+    canvas.rect(0., 640., 1280., 2., RULE, 0.)?;
+    canvas.text(23., 668., SMALL, Left, MUTED, "RESERVE");
+    canvas.text(23., 701., LARGE, Left, COLORS[PLAYER], game.reserve[PLAYER]);
+    canvas.text(
+        108.,
+        700.,
+        BODY,
+        Left,
+        PAPER,
+        format!("+{}/s", game.income(PLAYER)),
+    );
+    canvas.rect(194., 656., 1., 49., RULE, 0.)?;
+    canvas.text(215., 668., SMALL, Left, MUTED, "SEND");
+    canvas.text(215., 701., LARGE, Left, GOLD, format!("{}%", game.percent));
+    let amount = (game.reserve[PLAYER] * game.percent / 100).max(1);
+    canvas.text(
+        SLIDER,
+        669.,
+        SMALL,
+        Left,
+        PAPER,
+        format!(
+            "{} troops",
+            if game.reserve[PLAYER] >= 2 { amount } else { 0 }
+        ),
     );
     canvas.text(
-        1256.,
-        138.,
-        BODY,
+        SLIDER + TRACK,
+        669.,
+        SMALL,
         Right,
-        GOLD,
-        format!("{} troops", player.troops),
+        MUTED,
+        "Drag    /    1   2   3   4",
     );
-    let supply = if game.finished() {
-        "Restart to play again."
-    } else if !player.linked {
-        "Isolated. Losing 1 troop per day."
-    } else if game.selected == CAPITALS[PLAYER] {
-        "In supply. Capital defense +4."
-    } else {
-        "In supply from Veyra."
-    };
-    canvas.text(984., 168., BODY, Left, MUTED, supply);
-    canvas.rect(984., 187., 272., 1., RULE, 0.)?;
-    canvas.text(984., 216., SMALL, Left, MUTED, "SEND ARMY");
-    let status = if let Some(army) = game.routes[game.selected] {
-        format!("{} to {}", army.troops, TOWNS[army.target].0)
-    } else {
-        format!("{} troops", game.column(game.selected, game.percent))
-    };
-    canvas.text(1256., 216., BODY, Right, PAPER, status);
-
-    for button in BUTTONS {
-        let action = button.action;
-        let (caption, active, available) = match action {
-            Action::Pause => (title.into(), game.phase != Phase::Running, !game.finished()),
-            Action::Speed(rate) => (format!("{rate}x"), rate == game.speed, true),
-            Action::Send(pct) => (format!("{pct}%"), pct == game.percent, true),
-            Action::Recruit => (
-                format!("Q     Recruit +{SQUAD}         {RECRUIT_COST} steel"),
-                false,
-                player.linked && game.steel[PLAYER] >= RECRUIT_COST,
-            ),
-            Action::Mill if player.mill => (
-                if player.linked {
-                    "Mill operational"
-                } else {
-                    "Mill isolated"
-                }
-                .into(),
-                false,
-                false,
-            ),
-            Action::Mill => (
-                format!("F     Build mill          {MILL_COST} steel"),
-                false,
-                player.linked && game.steel[PLAYER] >= MILL_COST,
-            ),
-            Action::Restart => ("Restart".into(), game.finished(), true),
-            _ => unreachable!(),
-        };
-        let enabled = available && (!game.finished() || action == Action::Restart);
-        let fill = if !enabled {
-            INK
-        } else if active && action == Action::Pause {
-            GOLD
-        } else if active {
-            COLORS[PLAYER]
-        } else if hover == Some(Target::Button(action)) {
-            0x496877
+    let fill = TRACK * game.percent as f32 / 100.;
+    canvas.rect(SLIDER, 686., TRACK, 9., RULE, 0.)?;
+    canvas.rect(SLIDER, 686., fill, 9., GOLD, 0.)?;
+    for i in 1..5 {
+        canvas.rect(SLIDER + TRACK * i as f32 / 5., 686., 2., 9., INK, 0.)?;
+    }
+    canvas.rect(SLIDER + fill - 5., 679., 10., 23., PAPER, 1.)?;
+    let line = if game.phase == Phase::Paused {
+        "Paused   /   Plan your next move".into()
+    } else if let Some(wave) = game.waves[PLAYER] {
+        let name = if wave.target >= SIDES {
+            "Open land"
         } else {
-            RULE
+            NAMES[wave.target]
         };
-        let tint = if !enabled {
-            MUTED
-        } else if active {
-            INK
-        } else {
-            PAPER
-        };
-        canvas.rect(button.x, button.y, button.width, button.height, fill, 6.)?;
+        format!("{name}    /    {} advancing", wave.strength)
+    } else {
+        game.message.to_string()
+    };
+    let title = match game.phase {
+        Phase::Ready => "Play",
+        Phase::Running => "Pause",
+        Phase::Paused => "Resume",
+        _ => "End",
+    };
+    canvas.text(716., 672., BODY, Left, PAPER, line);
+    canvas.text(
+        716.,
+        699.,
+        SMALL,
+        Left,
+        MUTED,
+        "Right-click recalls    /    Space pauses",
+    );
+    for (x, width, name) in [(1040., 115., title), (1165., 100., "Restart")] {
+        canvas.rect(
+            x,
+            659.,
+            width,
+            43.,
+            if x == 1040. { COLORS[PLAYER] } else { PANEL },
+            1.,
+        )?;
         canvas.text(
-            button.x + 0.5 * button.width,
-            button.y + 0.5 * button.height + 5.5,
+            x + width * 0.5,
+            686.,
             BODY,
             Center,
-            tint,
-            caption,
+            if x == 1040. { INK } else { PAPER },
+            name,
         );
     }
-
-    canvas.rect(984., 397., 272., 1., RULE, 0.)?;
-    canvas.text(
-        984.,
-        424.,
-        SMALL,
-        Left,
-        MUTED,
-        format!("RACE TO {GOAL} LINKED PROVINCES"),
-    );
-    for (side, &capital) in CAPITALS.iter().enumerate() {
-        let total = game.linked_count(side);
-        let y = 454. + 41. * side as f32;
-        canvas.rect(984., y - 13., 13., 13., COLORS[side], 3.)?;
-        canvas.text(
-            1007.,
-            y - 1.,
-            BODY,
-            Left,
-            if total > 0 { PAPER } else { MUTED },
-            if side == PLAYER {
-                "Veyra  (you)"
-            } else {
-                TOWNS[capital].0
-            },
-        );
-        canvas.text(
-            1256.,
-            y - 1.,
-            BODY,
-            Right,
-            COLORS[side],
-            if total == 0 {
-                "Out".into()
-            } else {
-                total.to_string()
-            },
-        );
-        canvas.rect(984., y + 8., 272., 4., RULE, 2.)?;
-        if total > 0 {
-            canvas.rect(
-                984.,
-                y + 8.,
-                272. * (total.min(GOAL) as f32 / GOAL as f32),
-                4.,
-                COLORS[side],
-                2.,
-            )?;
-        }
-    }
-    canvas.text(
-        984.,
-        624.,
-        SMALL,
-        Left,
-        GOLD,
-        "★  Capital       ■  Mill       Sand = neutral",
-    );
-
-    let advice = match hover {
-        Some(Target::Land(to)) if !game.finished() && to != game.selected => hint(game, map, to),
-        Some(Target::Button(Action::Mill)) if !game.finished() => {
-            "A connected mill adds 3 steel and 1 local troop each day.".into()
-        }
-        Some(Target::Button(Action::Recruit)) if !game.finished() => {
-            "Recruit trained troops directly into the selected province.".into()
-        }
-        _ => game.message.clone(),
-    };
-    let banner = match game.phase {
-        Phase::Running => "LIVE",
-        Phase::Ready => "FIRST ORDER",
-        Phase::Paused => "PAUSED",
-        _ => title,
-    };
-    canvas.text(24., 678., BODY, Left, GOLD, banner);
-    canvas.text(174., 678., BODY, Left, PAPER, advice);
-    canvas.text(24., 704., SMALL, Left, MUTED, "Click teal to select    /    Click a neighbor to attack    /    Right-click a friendly neighbor to transfer");
-    canvas.text(
-        1256.,
-        704.,
-        SMALL,
-        Right,
-        MUTED,
-        "Space  Pause     1 2 3  Speed     R  Restart     Esc  Exit",
-    );
-    Ok(())
-}
-
-fn hint(game: &Campaign, map: &Atlas, to: usize) -> String {
-    let name = TOWNS[to].0;
-    let from = game.selected;
-    let sent = game.column(from, game.percent);
-    if game.tiles[to].owner == PLAYER {
-        return if map.borders[from][to] {
-            format!(
-                "{name} is yours. Click to select or right-click to send {sent} reinforcements."
-            )
-        } else {
-            format!("Click to select {name}.")
+    if game.finished() {
+        let (banner, help) = match game.phase {
+            Phase::Victory => (
+                "Coast secured",
+                "You control the Meridian Coast. Press R to replay.",
+            ),
+            _ => ("Coast lost", "Press R to try a new opening."),
         };
+        canvas.rect(426., 265., 428., 110., INK, 0.)?;
+        canvas.rect(426., 265., 428., 3., GOLD, 0.)?;
+        canvas.text(640., 313., LARGE, Center, GOLD, banner);
+        canvas.text(640., 347., BODY, Center, PAPER, help);
     }
-    if !map.borders[from][to] {
-        return format!(
-            "{name} is beyond reach. Choose a province with a gold border on its counter."
-        );
-    }
-    if game.routes[from].is_some() {
-        return format!(
-            "An army is on the road from {}. Choose another source.",
-            TOWNS[from].0
-        );
-    }
-    if !game.tiles[from].linked {
-        return "No supply line. Reconnect this province before attacking.".into();
-    }
-    let guard = game.guard(to);
-    let forecast = if sent > guard {
-        "Capture"
-    } else {
-        "Defenders hold"
-    };
-    format!(
-        "{name}    /    Attack {sent} vs defense {guard}    /    {forecast} if troop numbers stay the same."
-    )
+    Ok(())
 }

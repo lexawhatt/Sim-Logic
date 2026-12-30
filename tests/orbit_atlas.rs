@@ -1,188 +1,214 @@
-//! Replay the game's real Systems without a window or GPU.
+//! Replay the observer's actual bindings, catalogue and projection without a GPU.
 #[path = "../examples/orbit_atlas/game.rs"]
 mod game;
-
 use ButtonState::{Pressed, Released};
-use PhysicalKeyCode::{KeyA, KeyD, KeyF, KeyJ, KeyR, KeyS, KeyW, Space, Tab};
-use game::{Control, Flight, JUMP_COST, PER_SYSTEM, SYSTEMS, TOTAL};
+use PhysicalKeyCode::*;
+use game::{Control, D3, Flight, LY, OBJECTS, SPEEDS, STARS, SYSTEMS};
 use sim_logic::prelude::*;
 use std::time::Duration;
 
-const STEP: Duration = Duration::from_millis(40);
 type Runner = HeadlessRunner<Control>;
-
-fn expedition() -> LogicResult<Runner> {
-    let mut config = AppConfig::default();
-    config.set_time(TimeConfig::new(STEP, 1)?);
-    let mut app = Application::new(config)?;
+fn start() -> LogicResult<Runner> {
+    let mut app = Application::new(AppConfig::default())?;
     game::install(&mut app)?;
     let camera = ActiveCamera2d::centered(1.)?;
-    let start = app.register_world("Orbit Atlas", move |world| {
-        world.spawn(camera)?;
-        world.insert_resource(Flight::default())?;
+    let first = app.register_world("Orbit Atlas", move |w| {
+        w.spawn(camera)?;
+        w.insert_resource(Flight::default())?;
         Ok(())
     })?;
-    Ok(app.build_headless(start)?)
+    Ok(app.build_headless(first)?)
 }
-
-fn tick(runner: &mut Runner, events: &[InputEvent]) -> LogicResult {
-    let request = FrameRequest::new(STEP, events, LogicalViewport::new(960., 540.)?);
-    let FrameOutcome::Advanced(report) = runner.advance_frame(request) else {
-        return Err("Orbit Atlas input rejected".into());
+fn flight(r: &Runner) -> LogicResult<&Flight> {
+    r.resource::<Flight>()
+        .ok_or_else(|| "missing observer".into())
+}
+fn tick(r: &mut Runner, events: &[InputEvent]) -> LogicResult {
+    let request = FrameRequest::new(
+        Duration::from_millis(50),
+        events,
+        LogicalViewport::new(960., 540.)?,
+    );
+    let FrameOutcome::Advanced(report) = r.advance_frame(request) else {
+        return Err("rejected flight".into());
     };
     assert!(report.failure().is_none(), "{:?}", report.failure());
-    assert_eq!(report.fixed_ticks_attempted(), 1);
-    assert_eq!(
-        report.extracted_generation(),
-        Some(runner.world_generation())
+    assert_eq!(report.extracted_generation(), Some(r.world_generation()));
+    Ok(())
+}
+fn tap(r: &mut Runner, key: PhysicalKeyCode) -> LogicResult {
+    tick(
+        r,
+        &[
+            InputEvent::key(key, Pressed),
+            InputEvent::key(key, Released),
+        ],
+    )
+}
+
+#[test]
+fn free_camera_separates_world_speed_from_optical_zoom() -> LogicResult {
+    let mut r = start()?;
+    let f = flight(&r)?;
+    assert_eq!(f.forward().vec()?, Vec3::new(0., 0., -1.)?);
+    let speed = SPEEDS[f.speed_index];
+    let fov = f.fov;
+    tick(
+        &mut r,
+        &[
+            InputEvent::key(KeyW, Pressed),
+            InputEvent::key(KeyD, Pressed),
+            InputEvent::key(KeyE, Pressed),
+        ],
+    )?;
+    let p = flight(&r)?.position;
+    assert!(p.0 > 0. && p.1 > 0. && p.2 < 0.);
+    assert!((p.len() - 0.05 * speed).abs() < 0.001);
+    tick(
+        &mut r,
+        &[
+            InputEvent::key(KeyW, Released),
+            InputEvent::key(KeyD, Released),
+            InputEvent::key(KeyE, Released),
+            InputEvent::key(KeyZ, Pressed),
+            InputEvent::mouse_wheel(ScrollDelta::lines(0., 2.)?),
+        ],
+    )?;
+    let f = flight(&r)?;
+    assert_eq!(f.position, p);
+    assert!(SPEEDS[f.speed_index] > speed && f.fov < fov);
+    tick(
+        &mut r,
+        &[
+            InputEvent::key(KeyZ, Released),
+            InputEvent::key(ArrowUp, Pressed),
+        ],
+    )?;
+    assert!(flight(&r)?.forward().1 > 0.);
+    tap(&mut r, KeyR)?;
+    assert_eq!(flight(&r)?.position, D3::default());
+    Ok(())
+}
+
+#[test]
+fn clicking_the_moon_uses_the_press_position_and_orbit_preserves_range() -> LogicResult {
+    let mut r = start()?;
+    let view = LogicalViewport::new(960., 540.)?;
+    let point = |x, y| PointerSample::new(LogicalScreenPosition::new(x, y), view);
+    tick(
+        &mut r,
+        &[
+            InputEvent::pointer_moved(point(251., 345.)?),
+            InputEvent::mouse_button(MouseButton::Left, Pressed),
+            InputEvent::pointer_moved(point(605., 260.)?),
+            InputEvent::mouse_button(MouseButton::Left, Released),
+        ],
+    )?;
+    assert_eq!(flight(&r)?.goal().name, "Kite");
+    tap(&mut r, KeyC)?;
+    let f = flight(&r)?;
+    assert!(f.forward().dot((f.goal().position - f.position).unit()) > 0.9999);
+    tap(&mut r, KeyG)?;
+    for _ in 0..70 {
+        tick(&mut r, &[])?;
+    }
+    let f = flight(&r)?;
+    assert!(!f.travelling);
+    let (range, p) = (f.distance(), f.position);
+    assert!((range / f.goal().radius - 2.48).abs() < 0.00001);
+    tap(&mut r, KeyO)?;
+    for _ in 0..20 {
+        tick(&mut r, &[])?;
+    }
+    let f = flight(&r)?;
+    assert!(f.orbit && f.position != p);
+    assert!((f.distance() - range).abs() < 0.00001);
+    assert!(f.forward().dot((f.goal().position - f.position).unit()) > 0.9999);
+    Ok(())
+}
+
+#[test]
+fn interstellar_travel_crosses_scales_and_every_body_is_available_immediately() -> LogicResult {
+    let mut r = start()?;
+    for _ in 0..OBJECTS {
+        let f = flight(&r)?;
+        assert!(!f.goal().class.is_empty());
+        assert!(!SYSTEMS[f.goal().system].is_empty());
+        tap(&mut r, Tab)?;
+    }
+    assert!(flight(&r)?.goal().rings);
+    tap(&mut r, Digit2)?;
+    assert_eq!(flight(&r)?.selected, STARS[1]);
+    assert!(flight(&r)?.distance() > LY);
+    tap(&mut r, KeyG)?;
+    let mut last = flight(&r)?.distance();
+    for _ in 0..105 {
+        tick(&mut r, &[])?;
+        let next = flight(&r)?.distance();
+        assert!(next <= last + 0.01);
+        last = next;
+    }
+    let f = flight(&r)?;
+    assert!(f.goal().star && !f.travelling && f.goal().name == "Nacre");
+    assert!((last / f.goal().radius - 2.48).abs() < 0.00001);
+    tap(&mut r, Digit3)?;
+    tap(&mut r, KeyG)?;
+    assert!(flight(&r)?.travelling);
+    tick(&mut r, &[InputEvent::key(KeyS, Pressed)])?;
+    assert!(!flight(&r)?.travelling);
+    Ok(())
+}
+
+#[test]
+fn slow_flight_still_moves_several_light_years_from_the_origin() -> LogicResult {
+    let mut r = start()?;
+    tap(&mut r, Digit3)?;
+    tap(&mut r, KeyG)?;
+    for _ in 0..105 {
+        tick(&mut r, &[])?;
+    }
+    let start = flight(&r)?.position;
+    assert!(start.len() > 5. * LY);
+    let events = [
+        InputEvent::mouse_wheel(ScrollDelta::lines(0., -100.)?),
+        InputEvent::key(KeyS, Pressed),
+    ];
+    for i in 0..100 {
+        let request = FrameRequest::new(
+            Duration::from_millis(10),
+            if i == 0 { &events } else { &[] },
+            LogicalViewport::new(960., 540.)?,
+        );
+        let FrameOutcome::Advanced(report) = r.advance_frame(request) else {
+            return Err("rejected movement".into());
+        };
+        assert!(report.failure().is_none());
+    }
+    let travel = (flight(&r)?.position - start).len();
+    assert!(
+        (travel - 0.1).abs() < 0.008,
+        "travelled {travel} km in one second"
     );
     Ok(())
 }
 
-fn hold(runner: &mut Runner, key: PhysicalKeyCode, ticks: usize) -> LogicResult {
-    tick(runner, &[InputEvent::key(key, Pressed)])?;
-    for _ in 1..ticks {
-        tick(runner, &[])?;
-    }
-    tick(runner, &[InputEvent::key(key, Released)])
-}
-
-fn state(runner: &Runner) -> LogicResult<&Flight> {
-    runner
-        .resource::<Flight>()
-        .ok_or_else(|| "missing flight state".into())
-}
-
 #[test]
-fn manual_approach_has_inertia_and_a_scan_needs_continuous_contact() -> LogicResult {
-    let mut runner = expedition()?;
-    hold(&mut runner, KeyJ, 1)?;
-    assert_eq!(state(&runner)?.system, 0);
-    assert_eq!(state(&runner)?.warp, 0.);
-    hold(&mut runner, Space, 40)?;
-    assert_eq!(state(&runner)?.count(), 0);
-    hold(&mut runner, KeyW, 17)?;
-    let speed = state(&runner)?.velocity.length();
-    let position = state(&runner)?.position;
-    let fuel = state(&runner)?.fuel;
-    assert!(speed > 100. && fuel < 100.);
-    for _ in 0..8 {
-        tick(&mut runner, &[])?;
-    }
-    let f = state(&runner)?;
-    assert!(f.velocity.length() < speed && f.velocity.length() > 0.8 * speed);
-    assert!((f.position - position).length() > 35.);
-    assert!(f.in_range(f.goal()));
-    assert_eq!(f.fuel, fuel);
-    tick(&mut runner, &[InputEvent::key(Space, Pressed)])?;
-    assert_eq!(state(&runner)?.scan, 0.);
-    tick(&mut runner, &[InputEvent::key(Space, Released)])?;
-    hold(&mut runner, KeyS, 28)?;
-    assert_eq!(state(&runner)?.velocity, Vec2::ZERO);
-    hold(&mut runner, Space, 20)?;
-    assert_eq!(state(&runner)?.scan, 0.);
-    assert_eq!(state(&runner)?.count(), 0);
-    hold(&mut runner, Space, 32)?;
-    let f = state(&runner)?;
-    assert!(f.charted[0] && f.refuelling);
-    assert_eq!(f.last_scan, Some(0));
-    assert_eq!(f.goal().name, "PELAGO");
-    assert_eq!(f.count(), 1);
-    assert!(f.fuel > fuel);
+fn light_year_step_stops_outside_the_selected_sphere() -> LogicResult {
+    let mut r = start()?;
+    tap(&mut r, KeyC)?;
+    tick(
+        &mut r,
+        &[
+            InputEvent::mouse_wheel(ScrollDelta::lines(0., 100.)?),
+            InputEvent::key(KeyW, Pressed),
+        ],
+    )?;
+    let f = flight(&r)?;
+    assert_eq!(SPEEDS[f.speed_index], LY);
+    assert!((f.distance() / f.goal().radius - 1.008).abs() < 0.00001);
     Ok(())
 }
 
-#[test]
-fn changing_course_cancels_the_pilot_and_reserve_cells_prevent_stranding() -> LogicResult {
-    let mut runner = expedition()?;
-    hold(&mut runner, Tab, 1)?;
-    assert_eq!(state(&runner)?.target, 1);
-    hold(&mut runner, KeyF, 1)?;
-    assert!(state(&runner)?.autopilot);
-    let angle = state(&runner)?.angle;
-    hold(&mut runner, KeyA, 3)?;
-    assert!(!state(&runner)?.autopilot);
-    assert_ne!(state(&runner)?.angle, angle);
-    hold(&mut runner, KeyD, 3)?;
-    assert!((state(&runner)?.angle - angle).abs() < 0.001);
-    hold(&mut runner, KeyW, 295)?;
-    assert!(state(&runner)?.fuel < 1.);
-    hold(&mut runner, KeyS, 100)?;
-    let f = state(&runner)?;
-    assert_eq!(f.fuel, 15.);
-    assert!(f.position.length() < game::BOUNDARY + 0.01);
-    assert!(f.velocity.length() < 1.);
-    Ok(())
-}
-
-#[test]
-fn survey_the_whole_atlas_pay_for_both_jumps_then_restart() -> LogicResult {
-    let mut runner = expedition()?;
-    for system in 0..SYSTEMS.len() {
-        for index in 0..PER_SYSTEM {
-            let f = state(&runner)?;
-            assert_eq!(f.system, system);
-            assert_eq!(f.target, index);
-            assert!(!f.charted[f.goal().id]);
-            hold(&mut runner, KeyF, 1)?;
-            for _ in 0..500 {
-                if !state(&runner)?.autopilot {
-                    break;
-                }
-                tick(&mut runner, &[])?;
-            }
-            let f = state(&runner)?;
-            assert!(
-                !f.autopilot && f.in_range(f.goal()),
-                "failed approach to {}",
-                f.goal().name
-            );
-            assert_eq!(f.velocity, Vec2::ZERO);
-            hold(&mut runner, Space, 36)?;
-            let f = state(&runner)?;
-            assert_eq!(f.count(), system * PER_SYSTEM + index + 1);
-            if f.complete() {
-                break;
-            }
-            for _ in 0..100 {
-                if state(&runner)?.fuel >= 100. {
-                    break;
-                }
-                tick(&mut runner, &[])?;
-            }
-            assert_eq!(state(&runner)?.fuel, 100.);
-        }
-        assert!(state(&runner)?.surveyed());
-        if system + 1 < SYSTEMS.len() {
-            hold(&mut runner, KeyJ, 1)?;
-            assert!(state(&runner)?.warp > 0.);
-            assert_eq!(state(&runner)?.fuel, 100. - JUMP_COST);
-            hold(&mut runner, KeyW, 23)?;
-            assert_eq!(state(&runner)?.velocity, Vec2::ZERO);
-            for _ in 0..12 {
-                tick(&mut runner, &[])?;
-            }
-            assert_eq!(state(&runner)?.position, Vec2::ZERO);
-        }
-    }
-    assert!(state(&runner)?.complete());
-    assert_eq!(state(&runner)?.count(), TOTAL);
-    let finish = state(&runner)?.position;
-    hold(&mut runner, KeyW, 10)?;
-    hold(&mut runner, KeyJ, 1)?;
-    assert_eq!(state(&runner)?.position, finish);
-    hold(&mut runner, KeyR, 1)?;
-    let f = state(&runner)?;
-    assert_eq!(f.count(), 0);
-    assert_eq!(f.system, 0);
-    assert_eq!(f.position, Vec2::ZERO);
-    assert_eq!(f.fuel, 100.);
-    assert!(!f.complete());
-    Ok(())
-}
-
-// With the CPU text feature, exercise the complete desktop World too. This
-// catches mismatched atlas regions, presentation budgets and stale labels.
 #[cfg(feature = "headless-text")]
 #[path = "../examples/orbit_atlas/atlas.rs"]
 mod atlas;
@@ -195,41 +221,41 @@ mod scene;
 
 #[cfg(feature = "headless-text")]
 #[test]
-fn desktop_world_displays_the_next_target_after_the_first_survey() -> LogicResult {
-    let (app, initial) = scene::build()?;
-    let mut runner = app.build_headless(initial)?;
-    let viewport = LogicalViewport::new(960., 540.)?;
-    let elapsed = TimeConfig::default().fixed_step();
-    let mut frame = |events: &[InputEvent]| -> LogicResult {
-        let FrameOutcome::Advanced(report) =
-            runner.advance_frame(FrameRequest::new(elapsed, events, viewport))
-        else {
-            return Err("desktop game rejected a normal tick".into());
-        };
-        assert!(report.failure().is_none(), "{:?}", report.failure());
-        assert_eq!(report.fixed_ticks_attempted(), 1);
-        Ok(())
-    };
-    frame(&[InputEvent::key(KeyF, Pressed)])?;
-    frame(&[
-        InputEvent::key(KeyF, Released),
-        InputEvent::key(Space, Pressed),
-    ])?;
-    for _ in 0..Duration::from_secs(5).as_nanos() / elapsed.as_nanos() {
-        frame(&[])?;
-    }
-    frame(&[InputEvent::key(Space, Released)])?;
-    assert_eq!(state(&runner)?.count(), 1);
-    let snapshot = runner
-        .extracted_frame()
-        .ok_or("missing desktop game snapshot")?;
-    let labels = snapshot.resolved_screen_texts();
-    assert!(labels.iter().any(|s| s.text().contains("PELAGO")));
-    assert!(labels.iter().any(|s| s.text().contains("1  /  9")));
-    assert!(snapshot.resolved_world_sprites().iter().any(|s| {
-        s.visual()
-            .source_region()
-            .is_some_and(|r| r.width() == atlas::HULL.2 as u32)
-    }));
+fn world_publishes_textured_geometry_and_can_hide_all_instruments() -> LogicResult {
+    let (app, first) = scene::build()?;
+    let mut r = app.build_headless(first)?;
+    tick(&mut r, &[])?;
+    let frame = r.extracted_frame().ok_or("missing projection")?;
+    let space = frame.three_d().ok_or("missing 3D view")?;
+    assert!(space.meshes().len() >= 6);
+    assert!(
+        space
+            .meshes()
+            .iter()
+            .all(|m| m.visual().texture().is_some())
+    );
+    assert!(
+        frame
+            .resolved_screen_texts()
+            .iter()
+            .any(|l| l.text() == "Aurelia")
+    );
+    tap(&mut r, KeyH)?;
+    let frame = r.extracted_frame().ok_or("missing projection")?;
+    assert!(
+        frame
+            .resolved_screen_texts()
+            .iter()
+            .all(|label| label.text().is_empty())
+    );
+    tap(&mut r, KeyO)?;
+    assert_ne!(
+        r.extracted_frame()
+            .and_then(|frame| frame.three_d())
+            .ok_or("no orbit")?
+            .view()
+            .target(),
+        Vec3::new(0., 0., -1.)?
+    );
     Ok(())
 }

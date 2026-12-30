@@ -13,13 +13,13 @@ draws it. You can run the same rules in a test without a window or GPU.
 
 ### Four playable games
 
-| [Rift Surge](DOCUMENTATION/examples/Rift-Surge.md) · First-person arena | [Breakshift](DOCUMENTATION/examples/Breakshift.md) · Voxel demolition |
+| [Rift Surge](DOCUMENTATION/examples/Rift-Surge.md) · Rocket jumps and air control | [Breakshift](DOCUMENTATION/examples/Breakshift.md) · First-person demolition |
 | --- | --- |
-| [![Drones guarding an industrial portal](examples/assets/gallery/rift_surge.png)](DOCUMENTATION/examples/Rift-Surge.md) | [![A salvage rover on a dock with three workshops](examples/assets/gallery/breakshift.png)](DOCUMENTATION/examples/Breakshift.md) |
-| **[Orbit Atlas](DOCUMENTATION/examples/Orbit-Atlas.md)** · Space exploration | **[Borderlines](DOCUMENTATION/examples/Borderlines.md)** · Real-time strategy |
-| [![A ship approaching a ringed planet](examples/assets/gallery/orbit_atlas.png)](DOCUMENTATION/examples/Orbit-Atlas.md) | [![Four factions on a map of the Meridian Coast](examples/assets/gallery/borderlines.png)](DOCUMENTATION/examples/Borderlines.md) |
+| [![Drones between the foundry landing pads](examples/assets/gallery/rift_surge.png)](DOCUMENTATION/examples/Rift-Surge.md) | [![A drill aimed at the workshop supports under the dispatch office](examples/assets/gallery/breakshift.png)](DOCUMENTATION/examples/Breakshift.md) |
+| **[Orbit Atlas](DOCUMENTATION/examples/Orbit-Atlas.md)** · Free flight and orbits | **[Borderlines](DOCUMENTATION/examples/Borderlines.md)** · Territory control |
+| [![Aurelia and its rings in the Vesper system](examples/assets/gallery/orbit_atlas.png)](DOCUMENTATION/examples/Orbit-Atlas.md) | [![Twelve sides expanding across the Meridian Coast](examples/assets/gallery/borderlines.png)](DOCUMENTATION/examples/Borderlines.md) |
 
-Pick a game for its controls, source files and first experiment.
+Open a screenshot for controls, source files and an experiment you can try.
 The [project catalog](examples/README.md#playable-games) lists all four launch commands.
 
 ### Interactive lessons

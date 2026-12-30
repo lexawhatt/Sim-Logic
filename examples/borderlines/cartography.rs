@@ -1,129 +1,103 @@
-//! Bake the nautical chart just once. A province changes hands with a tint
-//! change on one cropped, transparent image. No per-frame pixel uploads.
-
+//! Bake the mineral colors of the coast, shallow shelves and inland contours
+//! once. The armies move on exactly the same cell grid as this chart.
 use super::super::{
-    Action, TOP,
-    map::{Atlas, COUNT, HEIGHT, SEA, WIDTH},
+    Action, CELL,
+    map::{Atlas, HEIGHT, WIDTH, index},
 };
 use sim_logic::prelude::*;
 
 #[derive(Component, Clone, Copy)]
-pub struct Region {
-    pub id: Option<usize>,
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-}
+pub struct Region;
 
 pub fn chart(
     app: &mut Application<Action>,
     map: &Atlas,
 ) -> LogicResult<Vec<(Region, ScreenImageVisual)>> {
-    let mut output = Vec::new();
-    let mut add =
-        |id: Option<usize>, x: usize, y: usize, w: usize, h: usize, pixels: &[u8]| -> LogicResult {
-            let image = app.register_image_rgba8(w as u32, h as u32, pixels)?;
-            let region = Region {
-                id,
-                x: x as f32,
-                y: TOP + y as f32,
-                width: w as f32,
-                height: h as f32,
-            };
-            let mut visual = ScreenImageVisual::new(
-                image,
-                LogicalScreenPosition::new(region.x, region.y),
-                LogicalScreenVector::new(region.width, region.height),
-            )?;
-            visual.set_layer(Layer::new(if id.is_none() { -2 } else { -1 }));
-            output.push((region, visual));
-            Ok(())
-        };
-
-    let mut bounds = [(WIDTH, HEIGHT, 0, 0); COUNT];
-    let mut distance = vec![255_u8; WIDTH * HEIGHT];
-    for (p, &id) in map.pixels.iter().enumerate() {
-        if id != SEA {
-            let (x, y) = (p % WIDTH, p / WIDTH);
-            let b = &mut bounds[id as usize];
-            *b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
-            distance[p] = 0;
-        }
-    }
-    // A forward and backward chamfer sweep approximates distance from shore.
-    for p in WIDTH + 1..distance.len() - WIDTH - 1 {
-        for (d, cost) in [(1, 3), (WIDTH, 3), (WIDTH + 1, 4), (WIDTH - 1, 4)] {
-            distance[p] = distance[p].min(distance[p - d].saturating_add(cost));
-        }
-    }
-    for p in (WIDTH + 1..distance.len() - WIDTH - 1).rev() {
-        for (d, cost) in [(1, 3), (WIDTH, 3), (WIDTH + 1, 4), (WIDTH - 1, 4)] {
-            distance[p] = distance[p].min(distance[p + d].saturating_add(cost));
-        }
-    }
-
-    let mut ocean = Vec::with_capacity(WIDTH * HEIGHT * 4);
-    for (p, &d) in distance.iter().enumerate() {
-        let (x, y) = (p % WIDTH, p / WIDTH);
-        let shade = (220 - d.min(220)) / 6 + grain(p) / 32;
-        let grid = (x % 70 == 0 || y % 70 == 0) && (x + y) % 7 < 4;
-        let contour = matches!(d, 30..=33 | 65..=68 | 115..=117);
-        let glow = shade
-            + if contour {
-                18
-            } else if grid {
-                13
-            } else {
-                0
-            };
-        let color = if d < 7 {
-            [247, 224, 172, 255]
-        } else {
-            [12 + glow / 2, 38 + glow, 55 + glow, 255]
-        };
-        ocean.extend_from_slice(&color);
-    }
-    add(None, 0, 0, WIDTH, HEIGHT, &ocean)?;
-    for (i, (left, top, right, bottom)) in bounds.into_iter().enumerate() {
-        let w = right - left + 1;
-        let h = bottom - top + 1;
-        let mut pixels = vec![0; w * h * 4];
-        for y in top..=bottom {
-            for x in left..=right {
-                let p = y * WIDTH + x;
-                if map.pixels[p] != i as u8 {
-                    continue;
+    let mut pixels = Vec::with_capacity(1280 * 640 * 4);
+    let mut relief_ink = Vec::with_capacity(1280 * 640 * 4);
+    for y in 0..640 {
+        for x in 0..1280 {
+            let a = x as f32 / 10.;
+            let b = y as f32 / 10.;
+            let tx = x / CELL as usize;
+            let ty = y / CELL as usize;
+            let land = map.land[index(tx, ty)];
+            let mut distance = 12.0_f32;
+            // Distance to the edge of the nearest opposing cell.
+            for j in ty.saturating_sub(4)..=(ty + 4).min(HEIGHT - 1) {
+                for i in tx.saturating_sub(4)..=(tx + 4).min(WIDTH - 1) {
+                    if map.land[index(i, j)] != land {
+                        let dx = ((a * 2. - i as f32 - 0.4).abs() - 0.5).max(0.);
+                        let dy = ((b * 2. - j as f32 - 0.4).abs() - 0.5).max(0.);
+                        distance = distance.min(dx * dx + dy * dy);
+                    }
                 }
-                let pixel = 4 * ((y - top) * w + x - left);
-                let neighbor = |q| map.pixels[q] != i as u8;
-                let tone = if neighbor(p - 1) || neighbor(p - WIDTH) {
-                    86
-                } else if neighbor(p + 1) || neighbor(p + WIDTH) {
-                    147
-                } else if neighbor(p - 2) || neighbor(p - WIDTH * 2) {
-                    255
-                } else {
-                    let a = x as f32;
-                    let b = y as f32;
-                    let ridge =
-                        (a / 32.0 + (b / 25.0).sin()).sin() + (b / 18.0 + (a / 23.0).sin()).cos();
-                    let contour = if (ridge * 7.0).fract().abs() < 0.08 {
-                        10
-                    } else {
-                        0
-                    };
-                    (224.0 + ridge * 9.0) as u8 + grain(p) / 20 - contour
-                };
-                pixels[pixel..pixel + 4].copy_from_slice(&[tone, tone, tone, 255]);
             }
+            let shore = distance.sqrt();
+            let ripple = (a * 0.34 + (b * 0.57).sin()).cos() + (b * 0.43 + (a * 0.19).sin()).sin();
+            let seed = ((y * 1280 + x) as u32).wrapping_mul(0x9e37_79b1);
+            let grain = ((seed ^ (seed >> 13)).wrapping_mul(0x85eb_ca77) >> 28) as u8;
+            let rgb = if land {
+                let relief = (ripple * 9. + (a * 2. + ripple * 3.).cos() * 3. + 23.) as u8;
+                let line = if (ripple * 4.).fract().abs() < 0.075 {
+                    12
+                } else {
+                    0
+                };
+                let shade = relief + grain - line.min(relief);
+                if shore < 0.24 {
+                    [255, 238, 186]
+                } else if shore < 0.75 {
+                    [236, 212, 157]
+                } else {
+                    [169 + shade, 172 + shade, 132 + shade]
+                }
+            } else {
+                let glow = ((3.5 - shore) * 10. + ripple * 2. + 5.) as u8 + grain / 2;
+                let grid = if x % 80 == 0 || y % 80 == 0 { 11 } else { 0 };
+                let line = if (shore - 1.35).abs() < 0.065 || (shore - 2.85).abs() < 0.06 {
+                    21
+                } else {
+                    grid
+                };
+                if shore < 0.2 {
+                    [78, 166, 176]
+                } else {
+                    [9 + glow / 2 + line, 35 + glow + line, 57 + glow + line]
+                }
+            };
+            // A transparent print above moving colors keeps ridges readable
+            // after the last unclaimed cell disappears.
+            let ink = if !land {
+                [0, 0, 0, 0]
+            } else {
+                let slope = (ripple * 11. + (a * 2. + ripple * 5.).cos() * 6.) as i32;
+                if (ripple * 3.).fract().abs() < 0.055 {
+                    [44, 55, 35, 24]
+                } else if slope > 0 {
+                    [255, 255, 232, slope as u8 + grain]
+                } else {
+                    [29, 43, 45, (-slope) as u8 + grain]
+                }
+            };
+            relief_ink.extend_from_slice(&ink);
+            pixels.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
         }
-        add(Some(i), left, top, w, h, &pixels)?;
     }
-    Ok(output)
-}
-
-fn grain(p: usize) -> u8 {
-    let value = (p as u32).wrapping_mul(0x9e37_79b1);
-    ((value ^ (value >> 13)).wrapping_mul(0x85eb_ca77) >> 24) as u8
+    let image = app.register_image_rgba8(1280, 640, &pixels)?;
+    let mut visual = ScreenImageVisual::new(
+        image,
+        LogicalScreenPosition::new(0., 0.),
+        LogicalScreenVector::new(1280., 640.),
+    )?;
+    visual.set_layer(Layer::new(-2));
+    let relief = app.register_image_rgba8(1280, 640, &relief_ink)?;
+    let mut ink = ScreenImageVisual::new(
+        relief,
+        LogicalScreenPosition::new(0., 0.),
+        LogicalScreenVector::new(1280., 640.),
+    )?;
+    ink.set_layer(Layer::new(0));
+    ink.set_draw_order_depth(3000.)?;
+    Ok(vec![(Region, visual), (Region, ink)])
 }

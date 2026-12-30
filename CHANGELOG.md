@@ -24,8 +24,11 @@ contain documented breaking changes.
   `--practice`. Firefly Grove tracks nine pickups and supports restart. Motion
   Vectors adds a measured orbit and manual thrust experiments.
 - Added [four playable games](examples/README.md#playable-games) with illustrated
-  guides and headless tests. Fight drones in Rift Surge, salvage a dock in
-  Breakshift, survey nine planets in Orbit Atlas or command a faction in Borderlines.
+  guides and headless tests. Rocket-jump in Rift Surge, dismantle a workshop
+  in first person in Breakshift, fly between stars in Orbit Atlas or claim
+  land against eleven rivals in Borderlines. Enable `audio` for sound effects.
+- Switched the screen text demo and sample labels to English. Font, text
+  composition and cursor tests still exercise multibyte input.
 
 ### Runtime changes and migration
 

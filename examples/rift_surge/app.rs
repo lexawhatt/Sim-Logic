@@ -25,7 +25,9 @@ pub enum Control {
     AimDown,
     Shoot,
     Click,
-    Dash,
+    Jump,
+    Rocket,
+    AltClick,
     Reload,
     Pause,
     Restart,
@@ -47,7 +49,10 @@ fn update(mut game: ResMut<Match>, input: FixedInput<Control>, time: FixedTime) 
         movement: input.normalized_digital_axis(WALK),
         look: input.digital_axis(LOOK) * (dt * 2.15),
         fire,
-        dash: input.has_press_occurrence(Dash),
+        jump: input.held(Jump) || input.has_press_occurrence(Jump),
+        rocket: [Rocket, AltClick]
+            .into_iter()
+            .any(|a| input.held(a) || input.has_press_occurrence(a)),
         reload: input.has_press_occurrence(Reload),
     };
     game.step(intent, dt);
@@ -88,7 +93,9 @@ fn controls(
         return Ok(());
     }
     if !game.paused {
-        if input.has_press_occurrence(Click) && !capture.is_captured() {
+        if (input.has_press_occurrence(Click) || input.has_press_occurrence(AltClick))
+            && !capture.is_captured()
+        {
             capture.request_lock();
         } else if capture.is_captured() {
             let d = input.relative_motion();
@@ -116,7 +123,8 @@ pub fn build() -> LogicResult<(Application<Control>, WorldFactoryId)> {
     app.bind_arrows(LOOK)?;
     for (key, action) in [
         (PhysicalKeyCode::KeyF, Shoot),
-        (PhysicalKeyCode::Space, Dash),
+        (PhysicalKeyCode::Space, Jump),
+        (PhysicalKeyCode::KeyG, Rocket),
         (PhysicalKeyCode::KeyR, Reload),
         (PhysicalKeyCode::KeyP, Pause),
         (PhysicalKeyCode::Enter, Restart),
@@ -125,6 +133,7 @@ pub fn build() -> LogicResult<(Application<Control>, WorldFactoryId)> {
         app.bind_key(key, action)?;
     }
     app.bind_mouse_button(MouseButton::Left, Click)?;
+    app.bind_mouse_button(MouseButton::Right, AltClick)?;
     let shop = scene::Station::new()?;
     let hud = hud::Hud::new(&mut app)?;
     let initial = app.register_world("Aperture Foundry", move |world| {

@@ -1,416 +1,312 @@
-//! The scene uses one immutable texture, one orthographic camera and a bounded
-//! set of sprite entities. One design unit represents one kilometre of flight.
+//! Depth-tested planets, moons and annuli. The observer stays at render-space
+//! zero. Nearby objects share a linear scale; remote objects retain their
+//! angular diameter while their distance is compressed into the depth buffer.
 use super::{
-    atlas::*,
-    game::{self, BOUNDARY, Control, Flight},
+    atlas,
+    game::{self, Body, Control, D3, Flight, STARS},
     hud,
 };
+use sim_engine::TextureCoordinate2d;
 use sim_logic::prelude::*;
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 
-const SLOTS: usize = 240;
-#[derive(Component)]
-struct Slot(usize);
-
-#[derive(Resource)]
-struct Scene {
-    image: ImageAssetId,
-    items: Vec<(Vec2, WorldSpriteVisual)>,
+fn grid(
+    cols: usize,
+    rows: usize,
+    shape: impl Fn(f32, f32) -> [f32; 3],
+    poles: bool,
+) -> LogicResult<MeshAsset3d> {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let mut uv = Vec::new();
+    for j in 0..=rows {
+        for i in 0..=cols {
+            let u = i as f32 / cols as f32;
+            let v = j as f32 / rows as f32;
+            let [x, y, z] = shape(u, v);
+            vertices.push(Vec3::new(x, y, z)?);
+            uv.push(TextureCoordinate2d::new(u, v)?);
+            if i < cols && j < rows {
+                let a = (j * (cols + 1) + i) as u32;
+                let b = a + 1;
+                let c = a + cols as u32 + 1;
+                let d = c + 1;
+                if !poles || j > 0 {
+                    indices.extend_from_slice(&[a, c, b]);
+                }
+                if !poles || j + 1 < rows {
+                    indices.extend_from_slice(&[b, c, d]);
+                }
+            }
+        }
+    }
+    Ok(MeshAsset3d::new(Mesh3d::with_attributes(
+        vertices,
+        indices,
+        Vec::new(),
+        Mesh3dAttributes::new().with_texture_coordinates(uv),
+    )?)?)
 }
 
-// World +Y is up. Instrument coordinates below are relative to the top left.
-fn screen(x: f32, y: f32) -> Vec2 {
-    Vec2::new(x - 480., 270. - y)
+fn sphere(segments: usize) -> LogicResult<MeshAsset3d> {
+    grid(
+        segments,
+        segments / 2,
+        |u, v| {
+            let (x, z) = ((u - 0.5) * TAU).sin_cos();
+            let (y, r) = ((0.5 - v) * PI).sin_cos();
+            [x * r, y, -z * r]
+        },
+        true,
+    )
 }
 
-pub fn cyan() -> Color {
-    Color::rgb8(100, 238, 246)
+fn mesh(
+    asset: &MeshAsset3d,
+    texture: TextureVisual3d,
+    transparent: bool,
+) -> LogicResult<MeshVisual3d> {
+    let style = if transparent {
+        SurfaceStyle3d::blend(Color::WHITE)?
+    } else {
+        SurfaceStyle3d::opaque(Color::WHITE)?
+    };
+    let mut m = MeshVisual3d::with_surface(asset.clone(), Transform3d::IDENTITY, style)?;
+    m.set_texture(Some(texture))?;
+    Ok(m)
 }
-pub fn gold() -> Color {
-    Color::rgb8(255, 199, 112)
+
+fn transform(offset: D3, orientation: Rotation3d, scale: f64) -> LogicResult<Transform3d> {
+    let s = scale as f32;
+    Ok(Transform3d::new(
+        offset.vec()?,
+        orientation,
+        Vec3::new(s, s, s)?,
+    )?)
 }
-pub fn fog() -> Color {
-    Color::rgb8(171, 198, 224)
-}
-pub fn mint() -> Color {
-    Color::rgb8(114, 255, 178)
-}
 
-impl Scene {
-    fn sprite(
-        &mut self,
-        region: Region,
-        p: Vec2,
-        size: Vec2,
-        angle: f32,
-        color: Color,
-    ) -> LogicResult {
-        let (x, y, w, h) = region;
-        let mut sprite = WorldSpriteVisual::new(self.image, size)?;
-        sprite.set_source_region(Some(ImageRegion::new(
-            x as u32, y as u32, w as u32, h as u32,
-        )?))?;
-        sprite.set_order(Layer::DEFAULT, self.items.len() as i32);
-        // Solid markers use a small white swatch with no filtering near its border.
-        if region != SOLID {
-            sprite.set_filter(ImageFilter::Linear);
-        }
-        sprite.set_rotation(angle)?;
-        sprite.set_tint(color)?;
-        self.items.push((p, sprite));
-        Ok(())
-    }
-
-    fn dot(&mut self, p: Vec2, radius: f32, color: Color) -> LogicResult {
-        self.sprite(POINT, p, Vec2::splat(radius * 2.3), 0., color)
-    }
-
-    fn bar(&mut self, x: f32, y: f32, w: f32, h: f32, ink: Color) -> LogicResult {
-        if w > 0. {
-            self.sprite(
-                SOLID,
-                screen(x + w * 0.5, y + h * 0.5),
-                Vec2::new(w, h),
-                0.,
-                ink,
-            )?;
-        }
-        Ok(())
-    }
-
-    fn heavens(&mut self, f: &Flight) -> LogicResult {
-        let tone = [
-            Color::WHITE,
-            Color::rgb8(165, 254, 230),
-            Color::rgb8(255, 187, 171),
-        ][f.system];
-        self.sprite(SKY, -f.position * 0.034, Vec2::new(1200., 680.), 0., tone)?;
-        if let Some((_, sky)) = self.items.last_mut() {
-            sky.set_flips(f.system == 1, f.system == 2);
-        }
-        // Brighter foreground stars scroll faster. A jump stretches them
-        // into rays aligned with the vanishing point at the nose of the ship.
-        let jump = (PI * f.warp).sin().max(0.);
-        for i in 0..82 {
-            let u = sample(i, 72);
-            let v = sample(i, 76);
-            let depth = sample(i, 85);
-            let drift = f.position * (0.07 + depth * 0.54);
-            let p = Vec2::new(
-                (u * 1060. - drift.x()).rem_euclid(1060.) - 530.,
-                (v * 640. - drift.y()).rem_euclid(640.) - 320.,
-            );
-            let twinkle = (f.time * 1.9 + u * 50.).sin() * 0.15 + 0.7;
-            let tint = if i % 5 == 0 { gold() } else { fog() };
-            if f.warp > 0. {
-                let ray = p * (1. + 0.75 * jump);
-                self.sprite(
-                    PLUME,
-                    ray,
-                    Vec2::new(12. + jump * 200., 4. + jump * 8.),
-                    p.y().atan2(p.x()),
-                    Color::WHITE.with_alpha(twinkle),
-                )?;
-            } else if i % 7 == 0 {
-                self.sprite(
-                    SPARK,
-                    p,
-                    Vec2::splat(14. + depth * 18.),
-                    0.,
-                    tint.with_alpha(twinkle),
-                )?;
-            } else {
-                self.dot(p, 0.65 + depth * 0.75, tint.with_alpha(twinkle))?;
-            }
-        }
-        Ok(())
-    }
-
-    fn planets(&mut self, f: &Flight) -> LogicResult {
-        for (i, planet) in f.planets.iter().enumerate() {
-            let offset = planet.position - f.position;
-            let size = Vec2::new(480., 288.) * (planet.radius / 104.);
-            let phase = f.time * 0.074 + i as f32 * 1.76 + 2.49;
-            let moon = offset + Vec2::new(phase.cos(), phase.sin() * 0.56) * (planet.radius * 1.72);
-            let satellite = Vec2::splat(planet.radius * 0.48);
-            if phase.sin() < 0. {
-                self.sprite(MOON, moon, satellite, 0., Color::WHITE)?;
-            }
-            self.sprite(surface(planet.id), offset, size, 0., Color::WHITE)?;
-            if phase.sin() >= 0. {
-                self.sprite(MOON, moon, satellite, 0., Color::WHITE)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn course(&mut self, f: &Flight) -> LogicResult {
-        let p = f.goal();
-        let d = p.position - f.position;
-        let dir = d.normalized();
-        let distance = d.length();
-        let ink = if f.charted[p.id] { mint() } else { gold() };
-        let visible = (distance - p.radius - 6.).clamp(0., 490.);
-        let skip = (f.time * 22.).rem_euclid(15.);
-        for i in 0..28 {
-            let along = 55. + i as f32 * 15. + skip;
-            if along < visible {
-                self.dot(dir * along, 2.6, Color::rgb8(35, 18, 41).with_alpha(0.72))?;
-                self.dot(dir * along, 1.45, ink)?;
-            }
-        }
-        if d.x().abs() > 425. || d.y().abs() > 170. {
-            let reach = (396. / dir.x().abs()).min(145. / dir.y().abs());
-            let marker = dir * reach;
-            self.sprite(
-                BEACON,
-                marker,
-                Vec2::splat(24.),
-                dir.y().atan2(dir.x()),
-                ink,
-            )?;
-        } else if distance > p.radius + 47. {
-            let pin = dir * (distance - p.radius - 5.);
-            self.sprite(SOLID, pin, Vec2::splat(10.), PI * 0.25, ink)?;
-            self.sprite(
-                SOLID,
-                pin,
-                Vec2::splat(5.),
-                PI * 0.25,
-                Color::rgb8(36, 23, 37),
-            )?;
-        }
-        if f.scan > 0. {
-            self.sprite(
-                RIPPLE,
-                d,
-                Vec2::splat(p.radius * (2.1 + f.scan * 0.7)),
-                f.time * 0.74,
-                cyan(),
-            )?;
-        }
-        Ok(())
-    }
-
-    fn craft(&mut self, f: &Flight) -> LogicResult {
-        let engine = f.heading();
-        let burn = 0.25 + 0.75 * f.thrust.max(f.warp);
-        let length = 20. + (52. + (f.time * 24.).sin() * 7.) * burn;
-        for side in [-1., 1.] {
-            let nozzle = engine * (-25.) + engine.perp() * (9.6 * side);
-            self.sprite(
-                PLUME,
-                nozzle - engine * (length * 0.49),
-                Vec2::new(length, 18. + 16. * burn),
-                f.angle,
-                Color::WHITE,
-            )?;
-            self.sprite(
-                SPARK,
-                nozzle,
-                Vec2::splat(21. + 10. * burn),
-                f.angle,
-                cyan(),
-            )?;
-        }
-        if f.velocity.length() > 5. {
-            let direction = f.velocity.normalized();
-            for i in 0..20 {
-                let age = (f.time * 1.9 + sample(i, 60)).fract();
-                let side = if i % 2 == 0 { 1. } else { -1. };
-                let smoke = engine * (-25.)
-                    + engine.perp() * (9.6 * side + age * 12. * (sample(i, 8) - 0.5))
-                    - direction * (age * f.velocity.length() * 0.45);
-                self.dot(smoke, 1.3, cyan().with_alpha((1. - age) * 0.68))?;
-            }
-        }
-        self.sprite(HULL, Vec2::ZERO, Vec2::new(75., 50.), f.angle, Color::WHITE)
-    }
-
-    fn cockpit(&mut self, f: &Flight) -> LogicResult {
-        for sign in [-1., 1.] {
-            self.sprite(
-                FADE,
-                Vec2::new(0., sign * 198.),
-                Vec2::new(1200., 152.),
-                if sign < 0. { PI } else { 0. },
-                Color::WHITE,
-            )?;
-        }
-        self.sprite(EMBLEM, screen(49., 43.), Vec2::splat(48.), 0., Color::WHITE)?;
-        for i in 0..game::TOTAL {
-            let x = 405. + (i * 16 + i / 3 * 5) as f32;
-            let color = if f.charted[i] {
-                mint()
-            } else if f.goal().id == i {
-                gold()
-            } else {
-                fog().with_alpha(0.36)
-            };
-            self.bar(x, 50., 12., 3., color)?;
-        }
-
-        let radar = screen(875., 83.);
-        self.sprite(RADAR, radar, Vec2::splat(138.), 0., Color::WHITE)?;
-        let scale = 56. / BOUNDARY;
-        for (i, p) in f.planets.iter().enumerate() {
-            let point = radar + p.position * scale;
-            let color = if f.charted[p.id] {
-                mint()
-            } else if i == f.target {
-                gold()
-            } else {
-                fog()
-            };
-            self.dot(point, 3., color)?;
-            if i == f.target {
-                self.sprite(RIPPLE, point, Vec2::splat(16.), f.time, color)?;
-            }
-        }
-        self.sprite(
-            BEACON,
-            radar + f.position * scale,
-            Vec2::splat(11.),
-            f.angle,
-            cyan(),
-        )?;
-        if f.complete() || f.warp > 0. {
-            self.bar(0., 0., 960., 540., Color::rgb8(3, 8, 24).with_alpha(0.58))?;
-            self.sprite(
-                EMBLEM,
-                screen(480., 183.),
-                Vec2::splat(72.),
-                f.time * 0.17,
-                Color::WHITE,
-            )?;
-            return Ok(());
-        }
-        for i in 0..20 {
-            let ink = if i as f32 * 5. < f.fuel {
-                if f.fuel < 25. { gold() } else { cyan() }
-            } else {
-                fog().with_alpha(0.25)
-            };
-            self.bar(32. + i as f32 * 10., 459., 8., 5., ink)?;
-        }
-        if f.scan > 0. {
-            self.bar(355., 318., 250., 4., fog().with_alpha(0.36))?;
-            self.bar(355., 318., 250. * f.scan, 4., cyan())?;
-        }
-        if f.notice_time > 0. {
-            self.sprite(
-                TAG,
-                screen(480., 111.),
-                Vec2::new(342., 32.),
-                0.,
-                Color::WHITE,
-            )?;
-        }
-        if let Some(tag) = hud::target_tag(f) {
-            self.sprite(TAG, tag, Vec2::new(185., 27.), 0., Color::WHITE)?;
-        }
-        self.bar(0., 486., 960., 54., Color::rgb8(4, 10, 26).with_alpha(0.87))?;
-        self.bar(26., 486., 908., 1., fog().with_alpha(0.22))?;
-        for (_, _, x, w) in hud::KEYS {
-            self.bar(x, 501., w, 24., fog().with_alpha(0.16))?;
-            self.bar(x, 524., w, 1., cyan().with_alpha(0.35))?;
-        }
-        Ok(())
-    }
-
-    fn draw(&mut self, f: &Flight) -> LogicResult {
-        self.items.clear();
-        self.heavens(f)?;
-        if f.warp == 0. {
-            self.planets(f)?;
-            if !f.complete() {
-                self.course(f)?;
-            }
-        }
-        self.craft(f)?;
-        self.cockpit(f)?;
-        if self.items.len() > SLOTS {
-            return Err("Orbit Atlas exceeded its sprite slots".into());
-        }
-        Ok(())
+fn tilt(body: Body) -> LogicResult<Rotation3d> {
+    if body.rings {
+        Ok(Rotation3d::from_euler_xyz(0.265, 0., 0.268)?)
+    } else {
+        Ok(Rotation3d::IDENTITY)
     }
 }
 
-fn animate(
-    flight: Res<Flight>,
-    mut scene: ResMut<Scene>,
-    mut slots: Query<(&Slot, &mut Transform2d, &mut WorldSpriteVisual)>,
+fn sunlight(body: Body, f: &Flight) -> LogicResult<D3> {
+    let d = (f.bodies[STARS[body.system]].position - body.position).unit();
+    if !body.rings {
+        return Ok(d);
+    }
+    let inv = Rotation3d::from_axis_angle(Vec3::Z, -0.268)?
+        .then(Rotation3d::from_axis_angle(Vec3::X, -0.265)?)?;
+    let v = inv.rotate(d.vec()?)?;
+    Ok(D3(v.x().into(), v.y().into(), v.z().into()))
+}
+
+#[derive(Component, Clone, Copy)]
+enum Part {
+    Surface(usize),
+    Rings(usize),
+    Glow(usize),
+    Corona(usize),
+}
+
+#[derive(Clone, Resource)]
+struct Models {
+    close: MeshAsset3d,
+    far: MeshAsset3d,
+}
+
+fn nearest(f: &Flight) -> f64 {
+    f.bodies
+        .iter()
+        .map(|body| (body.position - f.position).len())
+        .fold(f64::INFINITY, f64::min)
+        .max(1.)
+}
+
+fn project(
+    model: &Models,
+    f: &Flight,
+    near: f64,
+    part: Part,
+    visual: &mut MeshVisual3d,
 ) -> LogicResult {
-    scene.draw(&flight)?;
-    for (slot, mut pose, mut sprite) in &mut slots {
-        let Some(&(position, visual)) = scene.items.get(slot.0) else {
-            if sprite.tint() != Color::TRANSPARENT {
-                sprite.set_tint(Color::TRANSPARENT)?;
+    let id = match part {
+        Part::Surface(i) | Part::Rings(i) | Part::Glow(i) | Part::Corona(i) => i,
+    };
+    let b = f.bodies[id];
+    let delta = b.position - f.position;
+    let distance = delta.len().max(b.radius * 1.001);
+    let axis = delta.unit();
+    let ratio = b.radius / distance;
+    let size = if b.star { ratio.max(0.0013) } else { ratio };
+    let show = match part {
+        Part::Corona(_) => size > 0.008,
+        Part::Glow(_) if b.star => true,
+        Part::Glow(_) => size > 0.01 && !matches!(id, 1 | 6 | 11),
+        Part::Rings(_) => size > 0.001,
+        _ => size > 0.0008,
+    };
+    visual.set_visible(show);
+    if !show {
+        return Ok(());
+    }
+    let scale = distance / near;
+    let d = if scale <= 12. {
+        scale * 5.
+    } else {
+        60. + 6. * (scale / 12.).ln()
+    };
+    let radius = size * d;
+    let next = match part {
+        Part::Glow(_) | Part::Corona(_) => {
+            // Place the limb just behind the rings in transparent draw order.
+            // Its apparent radius is tan(asin(R / d)) times plane distance.
+            // The solid sphere occludes the entire interior.
+            let factor = (1. - size * size).sqrt();
+            let angle = (-axis.2).clamp(-1., 1.).acos();
+            let normal = D3(axis.1, -axis.0, 0.);
+            let rotation = if normal.len() < 1e-8 {
+                Rotation3d::IDENTITY
+            } else {
+                Rotation3d::from_axis_angle(normal.unit().vec()?, angle as f32)?
+            };
+            let extent = if matches!(part, Part::Corona(_)) {
+                radius * 1.58
+            } else if b.star {
+                (radius * 34.).min(d * 0.41).max(radius * 1.4)
+            } else {
+                radius * 1.25
+            };
+            transform(axis * (d * 1.04), rotation, extent * 1.04 / factor)?
+        }
+        Part::Surface(_) => {
+            let lod = if size > 0.045 {
+                &model.close
+            } else {
+                &model.far
+            };
+            if !visual.asset().shares_storage(lod) {
+                visual.set_asset(lod.clone())?;
             }
-            continue;
-        };
-        // Indices in this painter's list can be reassigned between frames.
-        // Never interpolate a dot into the ship or a moon into a label.
-        if pose.translation() != position {
-            pose.teleport(position)?;
+            transform(axis * d, tilt(b)?, radius)?
         }
-        if *sprite != visual {
-            *sprite = visual;
-        }
+        Part::Rings(_) => transform(axis * d, tilt(b)?, radius)?,
+    };
+    if visual.transform() != next {
+        visual.set_transform(next)?;
+    }
+    Ok(())
+}
+
+fn update(
+    f: Res<Flight>,
+    models: Res<Models>,
+    mut view: ResMut<View3d>,
+    mut parts: Query<(&Part, &mut MeshVisual3d)>,
+) -> LogicResult {
+    view.set_pose(Vec3::ZERO, f.forward().vec()?)?;
+    view.set_perspective(
+        f.fov as f32,
+        WorldLength::new(0.008)?,
+        WorldLength::new(900.)?,
+    )?;
+    let near = nearest(&f);
+    for (part, mut visual) in &mut parts {
+        project(&models, &f, near, *part, &mut visual)?;
     }
     Ok(())
 }
 
 pub fn build() -> LogicResult<(Application<Control>, WorldFactoryId)> {
     let mut config = AppConfig::default();
-    config.set_entity_limit(320)?;
     config.update_render_limits(|limits| {
-        limits
-            .with_max_world_sprites(SLOTS)
-            .with_frame_limits(FrameLimits::new(
-                128,
-                2048,
-                48_000,
-                32 << 20,
-                64 << 20,
-                2048,
-            ))
+        limits.with_frame_limits(FrameLimits::new(
+            128,
+            2048,
+            48_000,
+            32 << 20,
+            192 << 20,
+            2048,
+        ))
     });
+    config.set_three_d_render_limits(
+        ThreeDRenderLimits::new(0, 380_000, 16_777_216)
+            .with_mesh_limits(48, 112 << 20)
+            .with_texture_limits(112 << 20, 128 << 20),
+    );
     hud::configure(&mut config);
     let mut app = Application::new(config)?;
     game::install(&mut app)?;
-    app.approve_component::<Slot>()?;
-    let image = app.register_image_rgba8(WIDTH as u32, HEIGHT as u32, &pixels())?;
+    app.approve_component::<Part>()?;
     let captions = hud::captions(&mut app)?;
     let camera = ActiveCamera2d::centered(1.)?;
-    let background = WorldBackground::new(Color::rgb8(3, 8, 24))?;
-    let mut scene = Scene {
-        image,
-        items: Vec::with_capacity(SLOTS),
+    let f = Flight::default();
+    let mut view = View3d::new(Vec3::ZERO, f.forward().vec()?)?;
+    view.set_surface_policy(ThreeDSurfacePolicy::Native);
+    view.set_perspective(
+        f.fov as f32,
+        WorldLength::new(0.008)?,
+        WorldLength::new(900.)?,
+    )?;
+    let models = Models {
+        close: sphere(112)?,
+        far: sphere(24)?,
     };
-    scene.draw(&Flight::default())?;
-    let mut blank = WorldSpriteVisual::new(image, Vec2::ONE)?;
-    blank.set_tint(Color::TRANSPARENT)?;
+    let mut sky = mesh(&sphere(96)?, atlas::sky()?, false)?;
+    sky.set_transform(Transform3d::from_rotation_scale(
+        Rotation3d::IDENTITY,
+        720.,
+    )?)?;
+    let dust = grid(
+        1,
+        192,
+        |u, v| {
+            let r = 1.24 + 0.82 * u;
+            let (x, z) = (v * TAU).sin_cos();
+            [x * r, 0., z * r]
+        },
+        false,
+    )?;
+    let quad = grid(1, 1, |u, v| [u * 2. - 1., 1. - 2. * v, 0.], false)?;
+    let star_glow = atlas::glow(true)?;
+    let corona = atlas::corona()?;
+    let atmosphere = atlas::glow(false)?;
+    let mut items = Vec::new();
+    for (i, &body) in f.bodies.iter().enumerate() {
+        let sun = sunlight(body, &f)?;
+        let globe = mesh(&models.far, atlas::body(i, body, sun)?, false)?;
+        items.push((Part::Surface(i), globe));
+        if body.rings {
+            items.push((Part::Rings(i), mesh(&dust, atlas::rings(sun)?, true)?));
+        }
+        let glow = if body.star { &star_glow } else { &atmosphere };
+        let mut halo = mesh(&quad, glow.clone(), true)?;
+        halo.set_color(atlas::tint(i))?;
+        items.push((Part::Glow(i), halo));
+        if body.star {
+            let mut plasma = mesh(&quad, corona.clone(), true)?;
+            plasma.set_color(atlas::tint(i))?;
+            items.push((Part::Corona(i), plasma));
+        }
+    }
+    for (part, visual) in &mut items {
+        project(&models, &f, nearest(&f), *part, visual)?;
+    }
     let start = app.register_world("Orbit Atlas", move |world| {
         world.spawn(camera)?;
-        world.insert_resource(background)?;
+        world.spawn(sky.clone())?;
+        world.insert_resource(view)?;
         world.insert_resource(Flight::default())?;
-        world.insert_resource(Scene {
-            image,
-            items: Vec::with_capacity(SLOTS),
-        })?;
-        for slot in 0..SLOTS {
-            let (p, sprite) = scene
-                .items
-                .get(slot)
-                .copied()
-                .unwrap_or((Vec2::ZERO, blank));
-            let pose = Transform2d::new(p).map_err(|e| WorldBuildError::user(e.to_string()))?;
-            world.spawn((Slot(slot), pose, sprite))?;
+        world.insert_resource(models.clone())?;
+        for (part, visual) in &items {
+            world.spawn((*part, visual.clone()))?;
         }
         captions.spawn(world)?;
         Ok(())
     })?;
-    app.add_fallible_fixed_system(animate);
+    app.add_fallible_frame_system(update);
     Ok((app, start))
 }

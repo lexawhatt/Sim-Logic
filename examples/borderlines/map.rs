@@ -1,191 +1,101 @@
-//! The same province mask drives the coastline, mouse picking and land borders.
-
+//! One cell is both a unit of territory and a mouse target.
 use sim_logic::prelude::*;
-use std::sync::Arc;
 
-pub const WIDTH: usize = 960;
-pub const HEIGHT: usize = 576;
-pub const SEA: u8 = u8::MAX;
-pub const COUNT: usize = 35;
-
-// The label position is also the province's seed in the warped Voronoi map.
-pub const TOWNS: [(&str, i32, i32); COUNT] = [
-    ("Rill", 216, 96),
-    ("Wren", 326, 78),
-    ("Doverin", 422, 101),
-    ("Loch", 534, 116),
-    ("Cairn", 654, 91),
-    ("Ostra", 759, 86),
-    ("Forth", 117, 186),
-    ("Veyra", 224, 188),
-    ("Aster", 332, 179),
-    ("Briar", 447, 202),
-    ("Vale", 553, 200),
-    ("Elm", 651, 177),
-    ("Ordan", 756, 176),
-    ("Fen", 849, 194),
-    ("Cove", 87, 286),
-    ("Glen", 186, 280),
-    ("Oriel", 288, 277),
-    ("Tarn", 390, 298),
-    ("Ford", 492, 283),
-    ("Lune", 600, 276),
-    ("Ash", 696, 269),
-    ("Rook", 810, 287),
-    ("Mere", 144, 390),
-    ("Kest", 245, 380),
-    ("Isen", 349, 392),
-    ("Arden", 448, 396),
-    ("Bell", 548, 377),
-    ("Sorel", 661, 378),
-    ("Fell", 761, 386),
-    ("Eastport", 853, 392),
-    ("Ivy", 219, 476),
-    ("Pine", 324, 484),
-    ("Larch", 435, 484),
-    ("Alder", 552, 470),
-    ("Linden", 661, 467),
+pub const WIDTH: usize = 256;
+pub const HEIGHT: usize = 128;
+pub const CELLS: usize = WIDTH * HEIGHT;
+pub const SIDES: usize = 12;
+pub const FREE: usize = SIDES;
+pub const SEA: usize = FREE + 1;
+pub const STARTS: [(usize, usize); SIDES] = [
+    (107, 59),
+    (37, 51),
+    (71, 23),
+    (119, 21),
+    (163, 29),
+    (199, 55),
+    (227, 89),
+    (173, 99),
+    (129, 105),
+    (83, 95),
+    (39, 93),
+    (153, 67),
 ];
 
-// Inlets and channels are part of the rules. A road never jumps across water.
-const COAST: &[(i32, i32)] = &[
-    (65, 173),
-    (168, 115),
-    (177, 56),
-    (238, 26),
-    (287, 45),
-    (337, 30),
-    (429, 51),
-    (476, 92),
-    (550, 62),
-    (581, 94),
-    (647, 30),
-    (693, 61),
-    (761, 29),
-    (815, 64),
-    (803, 114),
-    (902, 154),
-    (895, 226),
-    (839, 247),
-    (878, 306),
-    (805, 329),
-    (902, 354),
-    (914, 420),
-    (851, 446),
-    (754, 437),
-    (702, 505),
-    (655, 527),
-    (608, 487),
-    (541, 524),
-    (478, 468),
-    (448, 543),
-    (321, 522),
-    (232, 543),
-    (173, 510),
-    (175, 456),
-    (72, 407),
-    (118, 346),
-    (30, 312),
-    (65, 231),
-    (125, 238),
-];
+pub const fn index(x: usize, y: usize) -> usize {
+    y * WIDTH + x
+}
+pub fn neighbors(p: usize) -> [usize; 4] {
+    [p - 1, p + 1, p - WIDTH, p + WIDTH]
+}
+
+pub fn distance(a: usize, b: usize) -> i32 {
+    let x = (a % WIDTH) as i32 - (b % WIDTH) as i32;
+    let y = (a / WIDTH) as i32 - (b / WIDTH) as i32;
+    x * x + y * y
+}
 
 #[derive(Resource, Clone)]
 pub struct Atlas {
-    pub pixels: Arc<[u8]>,
-    pub borders: [[bool; COUNT]; COUNT],
+    pub land: Vec<bool>,
+    pub size: usize,
 }
 
 impl Atlas {
     pub fn new() -> Self {
-        let mut mask = vec![SEA; WIDTH * HEIGHT];
-        // Redraw the regular bisectors as valleys and ridges. Sampling an
-        // integer silhouette here also gives every shared coast a single owner.
-        let shore: Vec<Vec<(i32, i32)>> = (0..HEIGHT as i32).map(coast_intervals).collect();
-        for y in 0..HEIGHT {
-            let v = y as f32;
-            for x in 0..WIDTH {
-                let u = x as f32;
-                let a = (u + bend(v, u)) as i32;
-                let b = (v + bend(u, v)) as i32;
-                if !shore
-                    .get(b as usize)
-                    .is_some_and(|row| row.iter().any(|&(l, r)| a >= l && a < r))
-                {
-                    continue;
-                }
-                let mut best = i32::MAX;
-                for (i, &(_, cx, cy)) in TOWNS.iter().enumerate() {
-                    let distance = (a - cx).pow(2) + (b - cy).pow(2);
-                    if distance < best {
-                        best = distance;
-                        mask[y * WIDTH + x] = i as u8;
-                    }
+        // A chain of overlapping headlands. Smooth large waves cut the bays,
+        // then short waves roughen the coastline at cell scale.
+        let mut coast = vec![false; CELLS];
+        for y in 2..HEIGHT - 2 {
+            for x in 2..WIDTH - 2 {
+                let u = x as f32 * 0.5;
+                let v = y as f32 * 0.5;
+                let edge = 1.55 * (u * 0.56 + v * 0.22).cos()
+                    + 0.9 * (v * 0.89 - u * 0.51).sin()
+                    + 0.6 * (u * 1.84 + v * 1.27).cos()
+                    + 0.37 * (u * 4.7 - v * 3.2).sin();
+                let inside = |cx: f32, cy: f32, w: f32, h: f32| {
+                    ((u - cx) / w).powi(2) + ((v - cy) / h).powi(2) < 1. + edge / h
+                };
+                let mainland = inside(16., 24., 13., 10.)
+                    || inside(25., 32., 13., 22.)
+                    || inside(35., 14., 12., 12.)
+                    || inside(51., 18., 21., 10.)
+                    || inside(58., 11., 12., 9.)
+                    || inside(51., 31., 22., 15.)
+                    || inside(23., 48., 20., 9.)
+                    || inside(43., 49., 15., 12.)
+                    || inside(61., 53., 20., 8.)
+                    || inside(79., 36., 14., 23.)
+                    || inside(81., 14., 17., 12.)
+                    || inside(94., 27., 19., 9.)
+                    || inside(105., 38., 8., 15.)
+                    || inside(110., 47., 15., 10.)
+                    || inside(87., 50., 17., 8.);
+                let inlet = inside(38., 32., 5., 4.)
+                    || inside(88., 29., 4., 3.)
+                    || inside(61., 40., 8., 6.)
+                    || inside(91., 41., 6., 4.)
+                    || inside(16., 37., 5., 3.)
+                    || inside(47., 7., 5., 5.);
+                coast[index(x, y)] = mainland && !inlet;
+            }
+        }
+        // Only keep land reachable by a four-way walk from the player.
+        let mut land = vec![false; CELLS];
+        let home = index(STARTS[0].0, STARTS[0].1);
+        let mut pending = vec![home];
+        land[home] = true;
+        let mut size = 0;
+        while let Some(p) = pending.pop() {
+            size += 1;
+            for q in neighbors(p) {
+                if coast[q] && !land[q] {
+                    land[q] = true;
+                    pending.push(q);
                 }
             }
         }
-
-        // Discard disconnected slivers and measure borders in actual texels.
-        let mut pixels = vec![SEA; mask.len()];
-        for (i, &(_, x, y)) in TOWNS.iter().enumerate() {
-            let start = y as usize * WIDTH + x as usize;
-            let mut pending = vec![start];
-            pixels[start] = i as u8;
-            while let Some(p) = pending.pop() {
-                for q in [p - 1, p + 1, p - WIDTH, p + WIDTH] {
-                    if pixels[q] == SEA && mask[q] == i as u8 {
-                        pixels[q] = i as u8;
-                        pending.push(q);
-                    }
-                }
-            }
-        }
-        let mut lengths = [[0; COUNT]; COUNT];
-        for (p, &id) in pixels.iter().enumerate().filter(|(_, id)| **id != SEA) {
-            for other in [pixels[p + 1], pixels[p + WIDTH]] {
-                if other != SEA && other != id {
-                    lengths[id as usize][other as usize] += 1;
-                    lengths[other as usize][id as usize] += 1;
-                }
-            }
-        }
-        // Tiny corner contacts do not make a usable crossing.
-        let borders = lengths.map(|row| row.map(|length| length >= 14));
-        Self {
-            pixels: pixels.into(),
-            borders,
-        }
+        Self { land, size }
     }
-
-    pub fn province_at(&self, x: usize, y: usize) -> Option<usize> {
-        if x >= WIDTH || y >= HEIGHT {
-            return None;
-        }
-        let tile = self.pixels[y * WIDTH + x];
-        (tile != SEA).then_some(tile as usize)
-    }
-}
-
-fn bend(x: f32, y: f32) -> f32 {
-    10.0 * (x * 0.048 + y * 0.017).sin()
-        + 5.0 * (x * 0.123 - y * 0.044).sin()
-        + 2.4 * (x * 0.32 + y * 0.13).sin()
-        + 1.4 * (x * 0.71 - y * 0.4).sin()
-}
-
-fn coast_intervals(y: i32) -> Vec<(i32, i32)> {
-    let mut crossings = Vec::new();
-    let mut start = COAST[COAST.len() - 1];
-    for &(x2, y2) in COAST {
-        let (x1, y1) = start;
-        if (y1 > y) != (y2 > y) {
-            crossings.push(x1 + (y - y1) * (x2 - x1) / (y2 - y1));
-        }
-        start = (x2, y2);
-    }
-    crossings.sort_unstable();
-    crossings
-        .chunks_exact(2)
-        .map(|pair| (pair[0], pair[1]))
-        .collect()
 }

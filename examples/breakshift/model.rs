@@ -2,13 +2,15 @@
 use sim_logic::prelude::{Resource, Vec2};
 use std::collections::HashMap;
 
-pub const START: Vec2 = Vec2::new(-10.0, 4.0);
-pub const SHIFT: f32 = 35.0;
-pub const RANGE: f32 = 6.8;
+pub const START: Vec2 = Vec2::new(-13.0, 5.5);
+pub const SHIFT: f32 = 12.0;
+pub const RANGE: f32 = 9.0;
 pub const BLAST_RADIUS: f32 = 2.35;
 pub const MAX_DEBRIS: usize = 192;
 pub const SPEED: f32 = 7.0;
 const GRAVITY: f32 = 22.0;
+const PLAYER_HEIGHT: f32 = 1.8;
+const PLAYER_RADIUS: f32 = 0.30;
 const PICKUP: f32 = 1.55;
 
 // X and Z run along the quay. Y is up. An integer Y names the block's base.
@@ -24,6 +26,8 @@ pub enum Kind {
     Vent,
     Cargo,
     Fuel,
+    Gate,
+    Siding,
 }
 
 #[derive(Clone, Copy)]
@@ -77,8 +81,16 @@ pub enum Tool {
 #[derive(Resource, Clone)]
 pub struct Job {
     pub phase: Phase,
-    pub rover: Vec2,
-    pub heading: f32,
+    pub position: Vec2,
+    pub survey: bool,
+    pub guide: bool,
+    pub impact: Option<(Point, f32)>,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub feet: f32,
+    pub grounded: bool,
+    vertical_speed: f32,
+    pub stride: f32,
     pub blocks: Vec<Block>,
     pub cores: [Core; 3],
     pub debris: Vec<Fragment>,
@@ -95,9 +107,9 @@ pub struct Job {
 
 // Three elevated workshops. Each roof rests on two independent supports.
 const HALLS: [(i32, i32, i32, u32); 3] = [
-    (-10, -1, 4, 0xffab28),
-    (0, -3, 5, 0x27ccbe),
-    (10, -1, 4, 0xff6253),
+    (-10, -1, 4, 0xe78a3e),
+    (0, -4, 6, 0x348f8a),
+    (10, 0, 3, 0xb6413d),
 ];
 
 impl Job {
@@ -110,32 +122,66 @@ impl Job {
                 block([cx + x, 0, cz], Pier, 0xf88833);
                 block([cx + x, 1, cz], Pier, 0x626882);
             }
+            // Dispatch office, pump house and rail shed each have a different
+            // footprint. The recovery point stays above the middle column.
+            let width = if cx == 0 { 2 } else { 3 };
             for y in 2..=roof {
-                for x in -3i32..=3 {
-                    for z in -1..=1 {
-                        let (kind, color) = if y == roof {
-                            (Roof, paint)
-                        } else if y == 3 && x.abs() < 3 {
-                            (Window, 0x355773)
-                        } else if y == 2 {
-                            (Wall, 0xe1e4d9)
-                        } else {
-                            (Wall, paint)
+                for x in -width..=width {
+                    for z in -2..=1 {
+                        if cx != 0 && z == -2 && x > 0 {
+                            continue;
+                        }
+                        if cx == 0 && y >= 4 && x == 2 {
+                            continue;
+                        }
+                        let (kind, color) = match (cx, y) {
+                            (_, y) if y == roof => (Roof, paint),
+                            (-10, 3) if x != -3 && x < 2 => (Window, 0x233b4a),
+                            (0, 3 | 5) if x % 2 == 0 => (Window, 0x2a4452),
+                            (10, 2) if x > -2 && x < 2 => (Window, 0x18293a),
+                            (_, 2) => (Wall, 0x6f7377),
+                            _ => (Siding, paint),
                         };
                         block([cx + x, y, cz + z], kind, color);
                     }
                 }
             }
-            block([cx - 2, roof + 1, cz], Vent, 0x627186);
-            block([cx + 2, roof + 1, cz], Vent, 0x627186);
-            if cx == 0 {
-                for y in 0..3 {
-                    block(
-                        [cx + 2, roof + 2 + y, cz],
-                        Wall,
-                        if y == 1 { 0xffffff } else { 0xef6553 },
-                    );
+            match cx {
+                -10 => {
+                    for x in -3..=-2 {
+                        for z in -1..=0 {
+                            block([cx + x, 5, cz + z], Siding, 0x44556a);
+                            block([cx + x, 6, cz + z], Window, 0x234251);
+                            block([cx + x, 7, cz + z], Roof, 0xe78a3e);
+                        }
+                    }
+                    block([cx + 2, 5, cz], Vent, 0x97725e);
                 }
+                0 => {
+                    for y in 7..=10 {
+                        block(
+                            [-2, y, cz - 1],
+                            Wall,
+                            if y % 2 == 0 { 0xba4738 } else { 0xe5c8a5 },
+                        );
+                    }
+                    block([1, 7, cz], Vent, 0x7d838a);
+                }
+                _ => {
+                    for x in -3..=3 {
+                        for z in -1..=0 {
+                            if x != 0 {
+                                block([cx + x, 4, cz + z], Roof, 0x88342e);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Cutting through these freight barriers opens a direct return lane.
+        for x in [-5, 5] {
+            for z in 0..=4 {
+                block([x, 0, z], Gate, 0xc8582b);
             }
         }
         // Red tanks chain into nearby cargo. Every damaged crate costs money.
@@ -155,8 +201,16 @@ impl Job {
         }
         Self {
             phase: Phase::Ready,
-            rover: START,
-            heading: 0.0,
+            position: START,
+            survey: false,
+            guide: false,
+            impact: None,
+            yaw: 5.0_f32.atan2(6.5),
+            pitch: 0.014,
+            feet: 0.0,
+            grounded: true,
+            vertical_speed: 0.0,
+            stride: 0.0,
             blocks,
             cores: HALLS.map(|(x, z, roof, _)| Core {
                 base: Vec2::new(x as f32, z as f32),
@@ -194,28 +248,63 @@ impl Job {
         matches!(self.phase, Phase::Late | Phase::Escaped)
     }
 
-    pub fn in_range(&self, block: Block) -> bool {
-        let [x, _, z] = block.center();
-        (self.rover - Vec2::new(x, z)).length_squared() <= RANGE * RANGE
+    pub fn look(&mut self, delta: Vec2) {
+        self.yaw = (self.yaw + delta.x()).rem_euclid(std::f32::consts::TAU);
+        self.pitch = (self.pitch + delta.y()).clamp(-1.45, 1.45);
     }
 
-    // Holding Space during a job is safe after a collapse. The keyboard tool
-    // only points at foundations. In free mode every remaining block is fair game.
-    pub fn nearest(&self) -> Option<usize> {
-        let cost = |b: Block| {
-            let [x, y, z] = b.center();
-            let priority = if b.kind == Kind::Pier { 0.0 } else { 100.0 };
-            (self.rover - Vec2::new(x, z)).length_squared() + y * y + priority
-        };
-        self.blocks
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| {
-                self.in_range(**b)
-                    && (self.phase == Phase::Free || (b.kind == Kind::Pier && b.cell[1] == 0))
-            })
-            .min_by(|(_, a), (_, b)| cost(**a).total_cmp(&cost(**b)))
-            .map(|(index, _)| index)
+    pub fn eye(&self) -> Point {
+        [self.position.x(), self.feet + 1.62, self.position.y()]
+    }
+
+    pub fn forward(&self) -> Point {
+        let (s, c) = self.yaw.sin_cos();
+        let (up, horizontal) = self.pitch.sin_cos();
+        [s * horizontal, up, -c * horizontal]
+    }
+
+    pub fn jump(&mut self) {
+        if self.grounded {
+            self.vertical_speed = 7.8;
+            self.grounded = false;
+        }
+    }
+
+    /// Intersect the center ray with solid cells. Keep the first surface,
+    /// including a nearer obstacle in front of a high-value target.
+    pub fn aim(&self) -> Option<(usize, f32)> {
+        let eye = self.eye();
+        let ray = self.forward();
+        let mut selected = None;
+        let mut depth = f32::INFINITY;
+        'blocks: for (index, b) in self.blocks.iter().enumerate() {
+            let center = b.center();
+            let mut near = 0.0_f32;
+            let mut far = f32::INFINITY;
+            for i in 0..3 {
+                let offset = center[i] - eye[i];
+                if ray[i].abs() < 1e-7 {
+                    if offset.abs() > 0.5 {
+                        continue 'blocks;
+                    }
+                    continue;
+                }
+                let lo = (offset - 0.5) / ray[i];
+                let hi = (offset + 0.5) / ray[i];
+                near = near.max(lo.min(hi));
+                far = far.min(lo.max(hi));
+            }
+            if near <= far && near < depth {
+                depth = near;
+                selected = Some((index, near));
+            }
+        }
+        selected
+    }
+
+    pub fn walk_direction(&self, local: Vec2) -> Vec2 {
+        let (s, c) = self.yaw.sin_cos();
+        Vec2::new(c, s) * local.x() + Vec2::new(s, -c) * local.y()
     }
 
     fn notify(&mut self, message: &'static str) {
@@ -223,8 +312,8 @@ impl Job {
         self.notice_time = 1.15;
     }
 
-    pub fn tick(&mut self, dt: f32, direction: Vec2, action: Option<(Tool, Option<usize>)>) {
-        if self.finished() {
+    pub fn tick(&mut self, dt: f32, direction: Vec2, action: Option<Tool>) {
+        if self.finished() || self.guide || self.survey {
             return;
         }
         self.clock += dt;
@@ -241,48 +330,76 @@ impl Job {
             }
         }
 
-        self.drive(direction, dt);
-        if let Some((tool, index)) = action
+        self.walk(direction, dt);
+        if let Some(tool) = action
             && self.cooldown <= 0.0
         {
-            match index.and_then(|i| self.blocks.get(i).copied()) {
-                Some(block) if self.in_range(block) => self.strike(tool, block),
-                Some(_) => self.notify("Too far. Drive closer to the target."),
-                None => self.notify("Aim at a block or approach a support and press Space."),
+            match self.aim() {
+                Some((index, distance)) if distance <= RANGE => {
+                    self.strike(tool, self.blocks[index], distance)
+                }
+                Some(_) => self.notify("Out of reach. Move closer."),
+                None => self.notify("Aim at a wall, support or gate."),
             }
         }
         self.fall(dt);
         if self.phase == Phase::Alarm
             && self.collected() == self.cores.len()
-            && (self.rover - START).length() <= 1.75
+            && self.feet == 0.0
+            && (self.position - START).length() <= 1.75
         {
             self.phase = Phase::Escaped;
         }
     }
 
-    fn drive(&mut self, direction: Vec2, dt: f32) {
-        if direction == Vec2::ZERO {
-            return;
-        }
-        self.heading = direction.x().atan2(direction.y());
+    fn walk(&mut self, direction: Vec2, dt: f32) {
         let step = direction * (dt * SPEED);
-        // Slide along blocked axes. The rover fits beneath the raised floors.
+        let touches = |block: &Block, at: Vec2| {
+            let [x, _, z] = block.center();
+            (x - at.x()).abs() < 0.5 + PLAYER_RADIUS && (z - at.y()).abs() < 0.5 + PLAYER_RADIUS
+        };
+        // Resolve one axis at a time so glancing into a wall preserves motion
+        // along its surface. Use only solids overlapping the player's height.
         for delta in [Vec2::X * step.x(), Vec2::Y * step.y()] {
-            let next = self.rover + delta;
-            let blocked = self.blocks.iter().any(|b| {
-                let [x, y, z] = b.center();
-                y < 2.0 && (next.x() - x).abs() < 1.06 && (next.y() - z).abs() < 1.06
-            });
-            if !blocked && next.x().abs() <= 15.4 && next.y().abs() <= 6.4 {
-                self.rover = next;
+            if delta == Vec2::ZERO {
+                continue;
             }
+            let next = self.position + delta;
+            let blocked = self.blocks.iter().any(|b| {
+                let bottom = b.cell[1] as f32;
+                bottom < self.feet + PLAYER_HEIGHT && bottom + 1.0 > self.feet && touches(b, next)
+            });
+            if !blocked && next.x().abs() <= 15.5 && next.y().abs() <= 6.8 {
+                self.position = next;
+                if self.grounded {
+                    self.stride += delta.length() * 1.6;
+                }
+            }
+        }
+        let mut floor = 0.0_f32;
+        let mut ceiling = f32::INFINITY;
+        for block in self.blocks.iter().filter(|b| touches(b, self.position)) {
+            let bottom = block.cell[1] as f32;
+            if bottom + 1.0 <= self.feet {
+                floor = floor.max(bottom + 1.0);
+            }
+            if bottom >= self.feet + PLAYER_HEIGHT {
+                ceiling = ceiling.min(bottom);
+            }
+        }
+        self.vertical_speed -= GRAVITY * dt;
+        let next = self.feet + self.vertical_speed * dt;
+        self.feet = next.clamp(floor, (ceiling - PLAYER_HEIGHT).max(floor));
+        self.grounded = self.feet == floor;
+        if self.grounded || self.feet != next {
+            self.vertical_speed = 0.0;
         }
     }
 
-    fn strike(&mut self, tool: Tool, target: Block) {
-        if self.phase == Phase::Ready {
-            self.phase = Phase::Alarm;
-        }
+    fn strike(&mut self, tool: Tool, target: Block, distance: f32) {
+        let eye = self.eye();
+        let ray = self.forward();
+        self.impact = Some(([0, 1, 2].map(|i| eye[i] + ray[i] * distance), self.clock));
         self.cooldown = if tool == Tool::Drill { 0.20 } else { 0.80 };
         let radius = if tool == Tool::Drill {
             0.0
@@ -298,7 +415,9 @@ impl Job {
             self.blocks.retain(|block| {
                 let [a, b, c] = block.cell;
                 let distance = (a - x).pow(2) + (b - y).pow(2) + (c - z).pow(2);
-                if distance as f32 > radius * radius {
+                let open_gate =
+                    target.kind == Kind::Gate && block.kind == Kind::Gate && a == target.cell[0];
+                if !open_gate && distance as f32 > radius * radius {
                     return true;
                 }
                 if block.kind == Kind::Fuel {
@@ -372,7 +491,6 @@ impl Job {
             d.age < 2.25
         });
 
-        let mut picked = false;
         for core in &mut self.cores {
             if core.taken {
                 continue;
@@ -389,13 +507,31 @@ impl Job {
             if core.height == floor {
                 core.speed = 0.0;
             }
-            if core.height == 0.0 && (self.rover - core.base).length() <= PICKUP {
-                core.taken = true;
-                picked = true;
-            }
         }
-        if picked {
-            self.notify("Core secured!");
+    }
+
+    pub fn nearby(&self) -> Option<usize> {
+        self.cores.iter().position(|c| {
+            !c.taken
+                && c.height == 0.0
+                && self.feet < 0.5
+                && (self.position - c.base).length() <= PICKUP
+        })
+    }
+
+    // The player can stage every core on the ground before committing to a run.
+    pub fn take(&mut self) {
+        if self.finished() || self.guide || self.survey {
+            return;
+        }
+        if let Some(index) = self.nearby() {
+            self.cores[index].taken = true;
+            if self.phase == Phase::Ready {
+                self.phase = Phase::Alarm;
+            }
+            self.notify("Core locked in.");
+        } else {
+            self.notify("Move alongside a fallen core to load it.");
         }
     }
 }

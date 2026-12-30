@@ -97,6 +97,39 @@ Try the [device-free tests](../../src/audio/output_tests.rs) with
 `cargo test --locked --no-default-features --features audio --lib audio::`.
 These cover sample handling independently of hardware latency.
 
+## Sound effects in the games
+
+The [four games](../../examples/README.md#playable-games) can run without
+audio. To hear the cannon and the impact of a rocket, run the following
+command from the project root. Append `-- --silent` to skip device startup.
+
+```sh
+cargo run --locked --release --features text,audio --example rift_surge
+```
+
+Open [Rift Surge's frame system](../../examples/rift_surge/sounds.rs).
+Firing a shot reduces the ammunition count. A frame system compares that
+value with the previous sample. Press **F**, release it, then pause with
+**P**. The gun stops firing and its last sound decays.
+
+The [shared mixer](../../examples/shared/feedback.rs) precomputes short
+waveforms at the device's sample rate. Each trigger sets one bit in an
+atomic mask. The audio thread reads and clears the mask every 32 samples.
+A second trigger for the same effect restarts the waveform. Other effects
+can still overlap. This keeps mixing memory bounded and avoids a queue of
+stale impacts when several simulation ticks run in one frame.
+
+The frame system is an observer. Several shots between two frames can
+produce a single sound. Keep score and damage in the simulation. For a
+strict count of individual reports, collect each shot in a bounded event
+stream instead.
+
+Test all four sound banks at 44.1 and 48 kHz without opening a device.
+
+```sh
+cargo test --locked --features text,audio --example rift_surge --example breakshift --example orbit_atlas --example borderlines
+```
+
 ## Buffer selection and latency
 
 `AudioOutputConfig::default()` requests 512 sample frames and disables

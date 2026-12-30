@@ -24,6 +24,26 @@ pub struct Model {
 }
 
 impl Model {
+    /// A strip of sky between two heights. Angles increase toward +Z, so
+    /// the four vertices wind toward the camera at the center of the strip.
+    pub fn sky_strip(
+        &mut self,
+        radius: f32,
+        arc: [f32; 2],
+        heights: [f32; 2],
+        tints: [u32; 2],
+    ) -> LogicResult {
+        let i = self.vertices.len() as u32;
+        for (side, level) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
+            let (s, c) = arc[side].sin_cos();
+            self.vertices
+                .push(Vec3::new(c * radius, heights[level], s * radius)?);
+            self.colors.push(color(tints[level]));
+        }
+        self.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
+        Ok(())
+    }
+
     pub fn brick(&mut self, center: Point, size: Point, rgb: u32) -> LogicResult {
         let [x, y, z] = center;
         let [a, b, c] = size.map(|v| v * 0.5);

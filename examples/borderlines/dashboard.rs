@@ -1,11 +1,9 @@
 //! Translate one campaign snapshot into reusable screen images, shapes and labels.
 
 use super::{
-    Action, BUTTONS, Layout, TOP, Target,
-    campaign::{
-        CAPITALS, Campaign, DAY, FREE, GOAL, MILL_COST, PLAYER, Phase, RECRUIT_COST, SQUAD, TRAVEL,
-    },
-    map::{Atlas, COUNT, TOWNS},
+    Action, CELL, EAST, Layout, SLIDER, TRACK,
+    campaign::{Campaign, GOAL, PLAYER, Phase, SECOND},
+    map::{Atlas, HEIGHT, SIDES, WIDTH, distance, index, neighbors},
 };
 use TextAlignment::{Center, Left, Right};
 use sim_logic::prelude::*;
@@ -16,18 +14,25 @@ use cartography::Region;
 #[path = "panels.rs"]
 mod panels;
 
-const BOXES: usize = 260;
-const LINES: usize = 200;
-const LABELS: usize = 150;
+const BOXES: usize = 3900;
+const LINES: usize = 48;
+const LABELS: usize = 80;
 const FONT: &[u8] = include_bytes!("../../tests/assets/text/DejaVuSans.ttf");
 
-const INK: u32 = 0x101e27;
-const PANEL: u32 = 0x192c37;
-const RULE: u32 = 0x38505d;
+const INK: u32 = 0x182429;
+const PANEL: u32 = 0x213238;
+const RULE: u32 = 0x41545a;
 const PAPER: u32 = 0xfff4d9;
 const GOLD: u32 = 0xfad17b;
 const MUTED: u32 = 0xa1b9bf;
-const COLORS: [u32; 5] = [0x47d2bb, 0xfa7b62, 0xfcbd59, 0xb59ae8, 0xddcfae];
+const COLORS: [u32; SIDES] = [
+    0x36f0c2, 0xf97875, 0xbca1fc, 0xffbd65, 0x94cced, 0xf1a1c6, 0xb1da6a, 0xf08d55, 0xa1aedf,
+    0x80d5e0, 0xe9d65b, 0xe486a1,
+];
+const NAMES: [&str; SIDES] = [
+    "YOU", "Mere", "Rill", "Tarn", "Isen", "Vale", "Ember", "Lune", "Fell", "Aster", "Glen",
+    "Oriel",
+];
 const SMALL: usize = 0;
 const BODY: usize = 1;
 const LARGE: usize = 2;
@@ -44,7 +49,7 @@ pub fn configure(config: &mut AppConfig) {
             .with_max_screen_texts(LABELS)
             .with_max_screen_text_bytes(8192)
             .with_max_screen_text_glyphs(4096)
-            .with_max_screen_images(COUNT + 1)
+            .with_max_screen_images(2)
             .with_max_screen_lines(LINES)
             .with_max_screen_rectangles(BOXES)
             .with_screen_scene_budget(SceneBudget::new(
@@ -54,7 +59,7 @@ pub fn configure(config: &mut AppConfig) {
                 4 << 20,
                 8 << 20,
                 16 << 20,
-                1024,
+                4096,
             ))
             .with_frame_limits(FrameLimits::new(
                 256,
@@ -158,8 +163,9 @@ impl Canvas {
         // radius can collapse the straight edge of a tiny moving marker after
         // projection, leaving an invalid triangle in a retained screen scene.
         let point = self.layout.point(x, y).to_vec2();
-        let width = (w * self.layout.scale).round().max(1.);
-        let height = (h * self.layout.scale).round().max(1.);
+        let end = self.layout.point(x + w, y + h).to_vec2();
+        let width = (end.x().round() - point.x().round()).max(1.);
+        let height = (end.y().round() - point.y().round()).max(1.);
         let corner = (radius * self.layout.scale)
             .round()
             .min((width.min(height) * 0.32).floor());
@@ -210,9 +216,10 @@ impl Canvas {
         } else {
             0
         };
+        let baseline = self.layout.point(x, y).to_vec2();
         self.labels.push(Label {
             content: content.to_string(),
-            at: self.layout.point(x, y),
+            at: LogicalScreenPosition::new(baseline.x().round(), baseline.y().round()),
             font: font + offset,
             align,
             tint: rgb(tint),
@@ -220,100 +227,174 @@ impl Canvas {
     }
 }
 
-fn position(i: usize) -> Vec2 {
-    let (_, x, y) = TOWNS[i];
-    Vec2::new(x as f32, y as f32 + TOP)
+fn center(p: usize) -> Vec2 {
+    Vec2::new(
+        ((p % WIDTH) as f32 + 0.5) * CELL,
+        ((p / WIDTH) as f32 + 0.5) * CELL,
+    )
 }
 
-fn counters(
-    canvas: &mut Canvas,
-    game: &Campaign,
-    map: &Atlas,
-    hover: Option<Target>,
-) -> LogicResult {
-    let origin = position(game.selected);
-    for (i, &adjacent) in map.borders[game.selected].iter().enumerate() {
-        if adjacent && !game.finished() {
-            let offset = (position(i) - origin).normalized() * 32.;
-            canvas.line(origin + offset, position(i) - offset, 3., INK)?;
-            canvas.line(origin + offset, position(i) - offset, 1.5, GOLD)?;
+fn shade(color: u32) -> u32 {
+    ((color >> 1) & 0x7f7f7f) + ((color >> 3) & 0x1f1f1f)
+}
+
+// A horizontal run of the same color needs one rectangle, regardless of length.
+// Two passes give every territory a dark silhouette and a crisp colored fill.
+fn territories(canvas: &mut Canvas, game: &Campaign) -> LogicResult {
+    let mut totals = [(0, 0); SIDES];
+    let mut rows = Vec::new();
+    for y in 0..HEIGHT {
+        let mut x = 0;
+        while x < WIDTH {
+            let side = game.owner[index(x, y)];
+            if side >= SIDES {
+                x += 1;
+                continue;
+            }
+            let first = x;
+            while x < WIDTH && game.owner[index(x, y)] == side {
+                totals[side].0 += x;
+                totals[side].1 += y;
+                x += 1;
+            }
+            rows.push((
+                side,
+                first as f32 * CELL,
+                y as f32 * CELL,
+                (x - first) as f32 * CELL,
+            ));
         }
     }
-    for (from, route) in game.routes.iter().enumerate() {
-        let Some(army) = route else { continue };
-        let direction = (position(army.target) - position(from)).normalized();
-        let normal = Vec2::new(-direction.y(), direction.x());
-        let a = position(from) + direction * 30.;
-        let b = position(army.target) - direction * 30.;
-        let progress = 1.0 - (army.arrival - game.tick) as f32 / TRAVEL as f32;
-        let head = a.lerp(b, progress);
-        canvas.line(a, b, 6., INK)?;
-        canvas.line(a, b, 3., COLORS[army.owner])?;
-        for sign in [-1., 1.] {
-            canvas.line(b, b - direction * 9. + normal * (sign * 6.), 3., INK)?;
+    for &(side, x, y, w) in &rows {
+        if side != PLAYER && rows.len() * 2 + 90 > BOXES {
+            continue;
         }
-        canvas.rect(head.x() - 6., head.y() - 6., 12., 12., INK, 6.)?;
-        canvas.rect(head.x() - 4., head.y() - 4., 8., 8., PAPER, 4.)?;
+        canvas.rect(
+            x - 2.,
+            y - 2.,
+            w + 4.,
+            CELL + 4.,
+            if side == PLAYER {
+                INK
+            } else {
+                shade(COLORS[side])
+            },
+            0.,
+        )?;
+    }
+    for &(side, x, y, w) in &rows {
+        canvas.rect(x, y, w, CELL, COLORS[side], 0.)?;
     }
 
-    for (i, province) in game.tiles.iter().enumerate() {
-        let (name, x, y) = TOWNS[i];
-        let (x, y) = (x as f32, y as f32 + TOP);
-        let capital = CAPITALS.get(province.owner) == Some(&i);
-        let highlighted = i == game.selected || hover == Some(Target::Land(i));
-        let linked = !game.finished() && map.borders[game.selected][i];
-        let width = if capital || province.troops >= 100 {
-            54.
-        } else {
-            40.
-        };
-        if highlighted || linked {
-            canvas.rect(
-                x - width * 0.5 - 3.,
-                y - 15.,
-                width + 6.,
-                30.,
-                if highlighted { PAPER } else { GOLD },
-                7.,
-            )?;
+    // Mark shared fronts inside the two fills, so even adjacent opponents
+    // with similar colors have a clear dividing line. Coalesce straight runs.
+    let mut fronts = Vec::new();
+    for (rows, cols, stride, step) in [(HEIGHT, WIDTH, WIDTH, 1), (WIDTH, HEIGHT, 1, WIDTH)] {
+        for row in 1..rows {
+            let mut start = 0;
+            let mut previous = None;
+            for col in 0..=cols {
+                let p = row * stride + col * step;
+                let front = if col == cols {
+                    None
+                } else {
+                    let a = game.owner[p];
+                    let b = game.owner[p - stride];
+                    if a != b && a < SIDES && b < SIDES {
+                        Some(if a == PLAYER || b == PLAYER {
+                            INK
+                        } else {
+                            0x514b48
+                        })
+                    } else {
+                        None
+                    }
+                };
+                if previous == front {
+                    continue;
+                }
+                if let Some(color) = previous {
+                    let along = start as f32 * CELL;
+                    let border = if color == INK { 3. } else { 1. };
+                    let across = row as f32 * CELL - border * 0.5;
+                    let len = (col - start) as f32 * CELL;
+                    fronts.push(if step == 1 {
+                        (along, across, len, border, color)
+                    } else {
+                        (across, along, border, len, color)
+                    });
+                }
+                start = col;
+                previous = front;
+            }
         }
-        let field = if i == game.selected {
-            GOLD
-        } else if province.owner == FREE {
-            0x4c493c
-        } else {
-            INK
-        };
-        let ink = if field == GOLD { INK } else { PAPER };
-        canvas.rect(x - width * 0.5, y - 12., width, 24., field, 5.)?;
-        canvas.text(
-            x + if capital { 7. } else { 0. },
-            y + 5.5,
-            BODY,
-            Center,
-            ink,
-            province.troops,
-        );
-        if capital {
+    }
+    fronts.sort_unstable_by_key(|segment| segment.4 != INK);
+    let available = BOXES.saturating_sub(canvas.boxes.len() + 80);
+    for (x, y, w, h, color) in fronts.into_iter().take(available) {
+        canvas.rect(x, y, w, h, color, 0.)?;
+    }
+
+    // Anchor a label to an interior cell near the center of mass. A crescent's
+    // geometric center may actually belong to the sea or to another player.
+    let mut anchors = [(i32::MAX, 0); SIDES];
+    for (p, &side) in game.owner.iter().enumerate() {
+        if side >= SIDES {
+            continue;
+        }
+        let area = game.area[side];
+        let mid = index(totals[side].0 / area, totals[side].1 / area);
+        let exposed = neighbors(p)
+            .into_iter()
+            .filter(|&q| game.owner[q] != side)
+            .count() as i32;
+        let score = distance(p, mid) + 70 * exposed;
+        anchors[side] = anchors[side].min((score, p));
+    }
+    for (side, &(_, p)) in anchors.iter().enumerate() {
+        if game.area[side] == 0 {
+            continue;
+        }
+        let c = center(p);
+        let (x, y) = (c.x(), c.y());
+        if game.finished() && (390.0..890.).contains(&x) && (235.0..401.).contains(&y) {
+            continue;
+        }
+        if game.area[side] > 100 {
+            canvas.text(x, y - 4., SMALL, Center, INK, NAMES[side]);
             canvas.text(
-                x - 15.,
-                y + 5.5,
-                BODY,
+                x,
+                y + 17.,
+                if side == PLAYER { LARGE } else { BODY },
                 Center,
-                if field == GOLD { INK } else { GOLD },
-                "★",
+                INK,
+                game.reserve[side],
             );
-        }
-        if province.mill {
-            canvas.rect(x + width * 0.5 - 5., y - 15., 9., 9., INK, 2.)?;
-            canvas.rect(x + width * 0.5 - 3., y - 13., 5., 5., GOLD, 1.)?;
-        }
-        let label = if province.owner != FREE && !province.linked {
-            "CUT OFF"
         } else {
-            name
-        };
-        canvas.text(x, y + 28., SMALL, Center, INK, label);
+            canvas.rect(x - 17., y - 10., 34., 18., INK, 0.)?;
+            canvas.text(x, y + 4., SMALL, Center, COLORS[side], game.reserve[side]);
+        }
+    }
+
+    if let Some(wave) = game.waves[PLAYER] {
+        let focus = center(wave.focus);
+        let radius = 9. + (game.tick % 8) as f32;
+        for sign in [-1., 1.] {
+            for other in [-1., 1.] {
+                let corner = focus + Vec2::new(sign * radius, other * radius);
+                canvas.line(corner, corner - Vec2::new(sign * 6., 0.), 3., INK)?;
+                canvas.line(corner, corner - Vec2::new(0., other * 6.), 3., INK)?;
+            }
+        }
+    } else if game.phase == Phase::Ready {
+        let target = center(EAST);
+        let start = target - Vec2::new(50., 0.);
+        for (width, ink) in [(8., INK), (4., COLORS[PLAYER])] {
+            canvas.line(start, target, width, ink)?;
+            for sign in [-1., 1.] {
+                canvas.line(target, target + Vec2::new(-11., sign * 9.), width, ink)?;
+            }
+        }
     }
     Ok(())
 }
@@ -323,7 +404,6 @@ fn counters(
     reason = "one frame samples the model and updates four disjoint visual pools"
 )]
 fn draw(
-    input: FrameInput<Action>,
     viewport: FrameViewport,
     map: Res<Atlas>,
     game: Res<Campaign>,
@@ -333,34 +413,9 @@ fn draw(
     mut lines: Query<(&Slot, &mut ScreenLineVisual)>,
     mut labels: Query<(&Slot, &mut ScreenTextVisual)>,
 ) -> LogicResult {
-    let hover = input
-        .pointer()
-        .and_then(|p| Layout::hit(p, &map))
-        .filter(|target| {
-            // Native launchers often leave the pointer over the middle of the map.
-            // Keep the opening hint until a legal target is under the pointer.
-            game.phase != Phase::Ready
-                || !matches!(target, Target::Land(i) if !map.borders[game.selected][*i])
-        });
     let layout = Layout::new(viewport.logical());
-    for (region, mut image) in &mut images {
-        image.set_geometry(
-            layout.point(region.x, region.y),
-            layout.extent(region.width, region.height),
-        )?;
-        if let Some(i) = region.id {
-            let tile = game.tiles[i];
-            let color = if i == game.selected && !game.finished() {
-                0x79ffe0
-            } else if hover == Some(Target::Land(i)) {
-                0xffe39d
-            } else if tile.owner != FREE && !tile.linked {
-                0x927a78
-            } else {
-                COLORS[tile.owner]
-            };
-            image.set_tint(rgb(color))?;
-        }
+    for (_, mut image) in &mut images {
+        image.set_geometry(layout.point(0., 0.), layout.extent(1280., 640.))?;
     }
     let mut canvas = Canvas {
         layout,
@@ -368,8 +423,8 @@ fn draw(
         lines: Vec::new(),
         labels: Vec::new(),
     };
-    counters(&mut canvas, &game, &map, hover)?;
-    panels::paint(&mut canvas, &game, &map, hover)?;
+    territories(&mut canvas, &game)?;
+    panels::paint(&mut canvas, &game, &map)?;
     if canvas.boxes.len() > BOXES || canvas.lines.len() > LINES || canvas.labels.len() > LABELS {
         return Err("dashboard exceeds its reserved visual slots".into());
     }

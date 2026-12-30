@@ -44,7 +44,8 @@ required = {
 for game in ("rift_surge", "breakshift", "orbit_atlas", "borderlines"):
     guide = game.replace("_", "-").title()
     required.update({
-        f"examples/{game}/main.rs", f"examples/assets/gallery/{game}.png",
+        f"examples/{game}/main.rs", f"examples/{game}/sounds.rs",
+        f"examples/assets/gallery/{game}.png", "examples/shared/feedback.rs",
         f"DOCUMENTATION/examples/{guide}.md", f"tests/{game}.rs",
     })
 if missing := required - names:

@@ -5,11 +5,11 @@ use sim_logic::prelude::*;
 pub type Point = [f32; 3];
 pub type Paint = [u8; 3];
 
-pub const DARK: Paint = [14, 19, 34];
-pub const STEEL: Paint = [55, 76, 108];
+pub const DARK: Paint = [15, 16, 21];
+pub const STEEL: Paint = [58, 66, 70];
 pub const SILVER: Paint = [159, 190, 204];
-pub const ICE: Paint = [96, 255, 255];
-pub const TEAL: Paint = [6, 146, 188];
+pub const ICE: Paint = [148, 242, 223];
+pub const TEAL: Paint = [29, 121, 119];
 pub const EMBER: Paint = [255, 79, 22];
 pub const GOLD: Paint = [255, 221, 114];
 
@@ -135,6 +135,46 @@ impl Shape {
                 point(angles[0], outside),
             ],
             [a, a, b, b],
+        );
+    }
+}
+
+// Lathed metal about the model's Z axis. A narrow reflection along each
+// bevel separates the barrel rings in silhouette, even under recoil.
+impl Shape {
+    pub fn sleeve(&mut self, [x, y, z]: Point, radius: f32, length: f32, base: Paint) {
+        let point = |step: usize, depth: f32| {
+            let (sn, cs) = (std::f32::consts::TAU * step as f32 / 24.).sin_cos();
+            [x + radius * cs, y + radius * sn, z + depth]
+        };
+        for i in 0..24 {
+            let a = i as f32 * std::f32::consts::TAU / 24.;
+            let key = (a - 2.24).cos().max(0.);
+            let rim = (a - 0.5).cos().max(0.).powi(10);
+            let light = tint(base, 0.29 + 0.55 * key + 0.98 * key.powi(18));
+            let reflection = mix(light, [253, 137, 80], rim * 0.57);
+            let back = tint(reflection, 0.66);
+            self.facet(
+                [
+                    point(i, 0.),
+                    point(i + 1, 0.),
+                    point(i + 1, -length),
+                    point(i, -length),
+                ],
+                [back, back, reflection, reflection],
+            );
+        }
+        self.ring(
+            [x, y, z],
+            [0.001, radius],
+            [tint(base, 0.35), tint(base, 0.65)],
+            24,
+        );
+        self.ring(
+            [x, y, z + 0.0003],
+            [radius * 0.94, radius],
+            [tint(base, 0.66), tint(base, 1.6)],
+            24,
         );
     }
 }

@@ -2,90 +2,109 @@
 
 [Getting started](../Getting-Started.md) / [Examples](../../examples/README.md) / Orbit Atlas
 
-Pilot a survey ship through Vesper, Nacre and Caldera. Chart all nine
-planets to finish the atlas. Each successful scan reveals a discovery and
-opens a place to refuel.
+Fly from the rings of Aurelia to the star Nacre. Watch the distance fall
+from light-years to kilometres, then turn the camera around and look back.
+The three fictional systems contain nine planets, three moons and four
+stars. Every destination is available from the start.
 
-![A survey ship flying toward the golden rings of Aurelia in the Vesper system](../../examples/assets/gallery/orbit_atlas.png)
+![Aurelia with its rings tilted across the field of view. Kite and the companion star Vesper B appear to the left.](../../examples/assets/gallery/orbit_atlas.png)
 
-Run from the [development checkout](../Getting-Started.md#use-the-development-branch).
+Run this from the [development checkout](../Getting-Started.md#use-the-development-branch).
 Keep the default `desktop` feature and enable `text` for the instruments.
 
 ```sh
 cargo run --locked --release --features text --example orbit_atlas
 ```
 
-## Fly your first survey
+For optional instrument sounds, use `--features text,audio`. Append
+`-- --silent` to that command to mute them. The first launch generates
+the sky, surfaces and rings on the CPU.
 
-1. Follow the gold marker to **Aurelia**. Tap **F** for an assisted approach.
-   The ship turns, accelerates and brakes on its own. The readout at lower
-   right shows your distance to the planet's center.
-2. When the prompt changes, hold **Space** for 1.25 seconds. Keep your speed
-   at or below 45 km/s. The scan works anywhere over the planet and up to
-   70 km beyond its rim. Leaving range or releasing Space clears the progress.
-3. The counter should read **1 / 9**. Stay near Aurelia while the cyan fuel
-   gauge fills. The next target is **Pelago**. Watch for the gold arrow
-   when your target is outside the window.
-4. Fly to Pelago and Cirrus. Once you have three surveys, press **J** with
-   at least 25% fuel to jump to Nacre. Repeat in the next two systems.
-   At **9 / 9**, press **R** to fly again.
+## Take a short tour
 
-## Take the controls
+1. The camera starts pointed just left of **Aurelia**. Read its apparent
+   size at the upper left. Press **G**. The rings fill the window and
+   the planet grows from about 29 to 48 degrees across.
+2. Press **O** to orbit. Watch the angle of the rings and the boundary
+   between day and night. **H** hides the readouts for a clean view.
+   Press **H** again to restore them.
+3. Press **Tab** once to select **Kite**, then **G** to approach it.
+   You can also click the little moon on the left in the opening view.
+4. Press **2** to select **Nacre**. Check its distance before pressing
+   **G**. During the crossing, the readout changes from light-years
+   to astronomical units (AU) to kilometres. After arrival, try **Tab**
+   to select a planet and **C** to see its direction.
+5. Press **R** to return to the original viewpoint. Hold **Z** to zoom.
+   Compare the distance and apparent size with your first reading. The
+   field of view changes while your position stays fixed.
 
-| Key | Effect |
+![The blue star Nacre after an interstellar flight. The distance is now in kilometres.](../../examples/assets/gallery/orbit_atlas_star.png)
+
+## Fly by hand
+
+| Control | Effect |
 | --- | --- |
-| A / D or left / right | Turn the nose while your current velocity carries you onward. |
-| W or up | Burn fuel to accelerate along the nose. Release to coast. |
-| S or down | Brake in the direction opposite your motion. |
-| Tab | Cycle through all three planets, including refuelling stops. |
-| F | Toggle autopilot. Manual flight controls and target changes cancel it. |
-| Space | Hold to survey the selected planet at low speed. |
-| J | Spend 25 fuel to jump after surveying a system. |
-| R / Esc | Restart the expedition / close the window. |
+| W / S | Move forward or backward along the viewing direction. |
+| A / D | Strafe left or right. |
+| Q / E | Move down or up along the camera's vertical axis. |
+| Right drag or arrow keys | Look around. |
+| Wheel or − / + | Change travel speed, from 100 m/s to 1 light-year/s. |
+| Z / X | Narrow or widen the vertical field of view. |
+| Left click or Tab | Select a visible body or cycle the full catalogue. |
+| 1 / 2 / 3 | Select Vesper A, Nacre or Caldera. |
+| C | Point at the selection from the current position. |
+| G | Fly to a viewing distance of 2.48 body radii from the center. |
+| O | Start or stop orbiting the selection at your current distance. |
+| H / R / Esc | Hide instruments, reset the observer or exit. |
 
-The radar shows the entire current system. The cyan arrow is your ship.
-The ring marks your target and green dots show charted planets.
-Fly slowly near any green dot to refuel. If the tank runs dry in open
-space, release thrust and brake. Reserve cells restore up to 15 fuel,
-enough for another burn. The chart boundary stops you at 1,800 km
-from the center. Turn back or press **F** to return to your target.
+Any manual translation or turn cancels guided travel. After an approach,
+the speed setting adapts to the body's radius. If you feel stuck while
+flying straight down, back away with **S**. The observer stops just
+outside solid surfaces. The rings are transparent geometry you can cross.
 
-## Follow one burn in the code
+## How one view spans two scales
 
-Open [game.rs](../../examples/orbit_atlas/game.rs) at `Flight::fly`.
-Each fixed tick reads held controls. Pressing W adds velocity along
-`heading()`. Full thrust adds 230 km/s per second before drag, and
-costs 9 fuel per second. A 40 ms burn therefore adds 9.2 km/s before
-drag and costs 0.36 fuel. The ship moves by its new velocity times
-the tick length. Turning changes the next burn's direction.
+Open [game.rs](../../examples/orbit_atlas/game.rs) at `Flight::travel`.
+The observer's position and the catalogue coordinates use `f64` kilometres.
+The approach multiplies the starting distance by a progressively smaller
+factor on a long journey. That leaves time to see the final few planetary
+radii. A linear flight across several light-years would rush past them
+in the last frame.
 
-- `Flight::navigate` uses the same drive and brake. The pilot reduces its
-  desired speed as it approaches a point 40 km beyond the rim.
-- `Flight::survey` checks the target, range and speed. One flag per planet
-  prevents counting a discovery twice. Refuelling checks all three flags,
-  so you can leave the next destination selected while you wait.
-- [scene.rs](../../examples/orbit_atlas/scene.rs) keeps the ship near
-  the center by subtracting its position from each planet. The stars drift
-  by smaller amounts for depth. [atlas.rs](../../examples/orbit_atlas/atlas.rs)
-  paints the sky, shaded planets, rings and ship once at startup.
-- [hud.rs](../../examples/orbit_atlas/hud.rs) fits label baselines to the
-  same viewport scale as the camera in [main.rs](../../examples/orbit_atlas/main.rs).
-  Its font sizes share one bundled [DejaVu Sans face](../../tests/assets/text/LICENSE-DejaVu.txt).
+- **Projection.** [scene.rs](../../examples/orbit_atlas/scene.rs) subtracts
+  the observer position before converting to `f32`. Nearby meshes share
+  a linear scale. Distant meshes move inward along the same sightline
+  and shrink by the same factor, preserving angular size.
+- **Light.** [atlas.rs](../../examples/orbit_atlas/atlas.rs) paints maps
+  for spheres and annular meshes. Each planet's daylight and shadows
+  are baked from its system's primary star. A separate transparent layer
+  adds the glow at the limb.
+- **Selection.** `Flight::pick` casts a ray through the click position
+  and checks the catalogue spheres. It chooses the nearest hit. Tiny
+  stars have a larger click tolerance. The distant star field is a
+  decorative sky dome.
+- **Instruments.** [hud.rs](../../examples/orbit_atlas/hud.rs) measures
+  the catalogue distance to the body's center. Its text uses the bundled
+  [DejaVu Sans font](../../tests/assets/text/LICENSE-DejaVu.txt).
+  [main.rs](../../examples/orbit_atlas/main.rs) opens the window.
 
-## Replay and change the approach
+This is a free camera in a static astronomical scene. Orbit mode moves
+the observer around a fixed body. The catalogue, distances and textures
+are illustrative, with no gravity solver or real ephemerides.
 
-The [flight tests](../../tests/orbit_atlas.rs) use timed key presses to
-check inertia, interrupted scans, reserve fuel, both jumps and a complete
-expedition. Enable `headless-text` to replay the first survey with sprites
-and labels too. Both commands work without a window.
+## Test a different approach distance
+
+Run the [navigation tests](../../tests/orbit_atlas.rs). Enable
+`headless-text` to include the real textured scene and instrument test.
+Both commands work without a window.
 
 ```sh
 cargo test --locked --no-default-features --test orbit_atlas
 cargo test --locked --no-default-features --features headless-text --test orbit_atlas
 ```
 
-Try changing the pilot's stand-off distance in `Flight::navigate` from
-`40.` to `85.`. Predict whether you will get a survey prompt. Run the first
-command and watch which approach fails. The ship now brakes outside the
-70 km survey zone. Set the distance to `55.`, replay the tests and compare
-your stopping point against Aurelia's rings.
+In `Flight::travel`, change the final distance from `2.48` to `4.0`
+times the radius. Will the planet fill more or less of the screen?
+Approach Aurelia and check the apparent size. It should be about
+29 degrees. The arrival tests still expect the closer view. Restore
+`2.48` and replay them.

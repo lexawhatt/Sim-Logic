@@ -1,23 +1,30 @@
-//! Orbit Atlas. An original, self-contained space survey game.
+//! Orbit Atlas. Free flight through a fictional stellar catalogue.
 mod atlas;
+#[cfg(feature = "audio")]
+#[path = "../shared/feedback.rs"]
+mod feedback;
 mod game;
 mod hud;
 mod scene;
+#[cfg(feature = "audio")]
+mod sounds;
 use sim_logic::prelude::*;
 
 fn main() -> LogicResult {
     let (app, start) = scene::build()?;
+    #[cfg(feature = "audio")]
+    let (app, _playback) = {
+        let mut app = app;
+        let playback = sounds::connect(&mut app);
+        (app, playback)
+    };
     println!(
-        "Orbit Atlas | Chart nine worlds. A/D turn, W thrust, S brake, Tab target, F autopilot."
+        "Orbit Atlas | WASD fly, Q/E down/up, right drag or arrows look. Click or Tab selects."
     );
-    println!("Hold Space to survey at low speed, J jumps, R restarts, Esc exits.");
-    app.run_desktop_with_pass(
-        start,
-        DesktopConfig::new("Orbit Atlas", 960., 540.)?,
-        |snapshot, pass| {
-            pass.set_camera(Camera2d::new(Vec2::ZERO, hud::scale(snapshot.viewport))?);
-            Ok(())
-        },
-    )?;
+    println!(
+        "G approaches, O orbits, C centers, 1/2/3 select stars. Wheel or +/- speed, Z/X zoom."
+    );
+    println!("H hides the instruments. R resets the observer. Esc exits.");
+    app.run_desktop(start, DesktopConfig::new("Orbit Atlas", 960., 540.)?)?;
     Ok(())
 }

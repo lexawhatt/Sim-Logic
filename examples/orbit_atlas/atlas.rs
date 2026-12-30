@@ -1,26 +1,8 @@
-//! Bake a single straight-alpha sRGB sheet at startup. No per-frame textures.
-//! Each sphere uses the depth of its visible hemisphere for lighting and clouds.
-
-pub const WIDTH: usize = 2048;
-pub const HEIGHT: usize = 1600;
-pub type Region = (usize, usize, usize, usize);
-pub const SKY: Region = (0, 0, 1200, 680);
-pub const HULL: Region = (1216, 16, 192, 128);
-pub const PLUME: Region = (1424, 16, 184, 80);
-pub const BEACON: Region = (1620, 16, 72, 72);
-pub const SPARK: Region = (1710, 16, 48, 48);
-pub const POINT: Region = (1770, 16, 24, 24);
-pub const SOLID: Region = (1800, 20, 4, 4);
-pub const RADAR: Region = (1216, 176, 256, 256);
-pub const EMBLEM: Region = (1480, 176, 100, 100);
-pub const TAG: Region = (1590, 176, 384, 56);
-pub const FADE: Region = (1490, 300, 28, 160);
-pub const MOON: Region = (1540, 300, 144, 144);
-pub const RIPPLE: Region = (1700, 300, 300, 300);
-
-pub fn surface(id: usize) -> Region {
-    ((id % 4) * 496, 704 + (id / 4) * 296, 480, 288)
-}
+//! Original longitude-latitude maps. The bodies are stationary, so sunlight
+//! and the shadows cast by their rings can be evaluated once in model space.
+use super::game::{Body, D3};
+use sim_logic::prelude::*;
+use std::f32::consts::{PI, TAU};
 
 type Rgb = [f32; 3];
 fn rgb(value: u32) -> Rgb {
@@ -73,435 +55,296 @@ fn turbulence(mut x: f32, mut y: f32) -> f32 {
     sum
 }
 
-struct Sheet(Vec<u8>);
-impl Sheet {
-    fn put(&mut self, x: usize, y: usize, color: Rgb, alpha: f32) {
-        let i = (x + y * WIDTH) * 4;
-        self.0[i..i + 4].copy_from_slice(&[
-            color[0] as u8,
-            color[1] as u8,
-            color[2] as u8,
-            (alpha.clamp(0., 1.) * 255.) as u8,
-        ]);
-    }
-
-    fn paint(&mut self, rect: Region, pixel: impl Fn(f32, f32) -> (Rgb, f32)) {
-        let (x, y, width, height) = rect;
-        for j in 0..height {
-            for i in 0..width {
-                let u = i as f32 + 0.5 - width as f32 * 0.5;
-                let v = j as f32 + 0.5 - height as f32 * 0.5;
-                let (color, alpha) = pixel(u, v);
-                self.put(x + i, y + j, color, alpha);
-            }
+fn bytes(c: Rgb, a: f32) -> [u8; 4] {
+    [
+        c[0] as u8,
+        c[1] as u8,
+        c[2] as u8,
+        (a.clamp(0., 1.) * 255.) as u8,
+    ]
+}
+fn image(w: usize, h: usize, pixels: Vec<u8>) -> LogicResult<TextureVisual3d> {
+    let source = TextureAsset3d::rgba8(w as u32, h as u32, pixels, 32 << 20)?;
+    Ok(TextureVisual3d::new(source).with_filter(ImageFilter::Linear))
+}
+fn paint(w: usize, h: usize, texel: impl Fn(f32, f32) -> [u8; 4]) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            pixels.extend_from_slice(&texel(
+                (x as f32 + 0.5) / w as f32,
+                (y as f32 + 0.5) / h as f32,
+            ));
         }
     }
-
-    // Add a star to the opaque background. A few bright ones have diffraction rays.
-    fn star(&mut self, x: i32, y: i32, radius: i32, color: Rgb) {
-        for v in -radius..=radius {
-            for u in -radius..=radius {
-                let (a, b) = (x + u, y + v);
-                if !(0..1200).contains(&a) || !(0..680).contains(&b) {
-                    continue;
-                }
-                let d = (u * u + v * v) as f32;
-                let k = if radius > 3 && (u == 0 || v == 0) {
-                    0.33
-                } else {
-                    0.
-                };
-                let s = (1. - d.sqrt() / (radius as f32 + 1.)).max(0.);
-                let glow = s.powi(4) + s * k;
-                let p = (a as usize + WIDTH * b as usize) * 4;
-                for (channel, amount) in color.iter().enumerate() {
-                    self.0[p + channel] = (self.0[p + channel] as f32 + amount * glow) as u8;
-                }
-            }
-        }
-    }
+    pixels
 }
 
-fn nebula(sheet: &mut Sheet) {
-    // The densest clouds follow a tilted dust lane. Domain warping breaks it
-    // into folds, bright ion fronts and dark filaments around the binary star.
-    sheet.paint(SKY, |x, y| {
-        let (u, v) = (x / 195. + 12.1, y / 174. + 7.);
-        let cloud = turbulence(u, v);
-        let detail = turbulence(u * 2.7 + 2.1 * cloud, v * 2.7 - cloud * 1.9);
-        let fold = turbulence(u * 5.3 - detail * 2.2, v * 4.1 + cloud * 3.1);
-        let lane = ((y + x * 0.53 + (cloud - 0.5) * 330. + (detail - 0.5) * 100.) / 132.).abs();
-        let density = (-lane * lane).exp();
-        let base = mix(rgb(0x03091d), rgb(0x181753), cloud * 0.75);
-        let cyan = (x * 0.002 + 0.54 + (cloud - 0.5) * 1.35).clamp(0., 1.);
-        let hue = mix(rgb(0xb449db), rgb(0x158dbf), cyan);
-        let filament = (1. - ((fold + detail * 0.34) - 0.69).abs() * 6.).max(0.);
-        let dust = (detail * 1.45 + fold * 0.7 - 0.52).max(0.);
-        let mut c = light(base, hue, (0.21 + density * 0.83) * dust * dust);
-        c = light(c, rgb(0x8d98de), filament * density * dust * 0.48);
-        let darkness = (0.58 - detail).max(0.) * (1.65 - (fold - 0.5).abs());
-        c = shade(c, 1. - darkness * density);
-        // Warm sun, cool falloff. Keep the centre free for the player's ship.
-        let (sx, sy) = (x + 259., y + 81.);
-        let r = sx.hypot(sy);
-        c = light(c, rgb(0x954bca), 0.46 * (-r / 127.).exp());
-        c = light(c, rgb(0xff8264), 1.52 * (-r / 22.).exp());
-        c = light(c, rgb(0xffcc8c), (-sy.abs() / 1.5 - sx.abs() / 58.).exp());
-        c = mix(c, rgb(0xfffbde), (11.5 - r).clamp(0., 1.));
-        let grain = sample((x + 600.) as i32, (y + 340.) as i32) * 7. - 3.;
-        (light(c, [1.; 3], grain), 1.)
-    });
-    for i in 0..4200 {
-        let x = (sample(i, 9) * 1200.) as i32;
-        let y = (sample(i, 12) * 680.) as i32;
-        let brightness = sample(i, 7).powi(4);
-        let color = mix(rgb(0x95baff), rgb(0xffcd9c), sample(i, 8));
-        let radius = if i % 223 == 0 {
-            5
-        } else if brightness > 0.72 {
-            1
+pub fn sky() -> LogicResult<TextureVisual3d> {
+    // A dark dust lane traverses a tilted galactic plane. Resolve the clouds
+    // on a cheaper grid, then add individual stars at full resolution.
+    let w = 3584;
+    let h = w / 2;
+    let mut pixels = vec![0; w * h * 4];
+    for y in (0..h).step_by(2) {
+        let (b, a) = (PI * (0.5 - y as f32 / h as f32)).sin_cos();
+        for x in (0..w).step_by(2) {
+            let (u, v) = (TAU * (x as f32 / w as f32 - 0.5)).sin_cos();
+            let plane = b - u * a * 0.53 + 0.115 * v;
+            let mut color = rgb(0x02040a);
+            if plane.abs() < 0.86 {
+                let (s, t) = (u * a * 5.7 + v * 2.3 + 11., b * 5.7 + v * 1.9 + 42.);
+                let cloud = turbulence(s, t);
+                let ridge = turbulence(3.7 * s + cloud * 2.8, 3.7 * t + cloud);
+                let filament = turbulence(11. * s + ridge * 2., 11. * t + ridge * 2.);
+                let p = plane + (cloud - 0.5) * 0.35 + (ridge - 0.5) * 0.1;
+                let density = (-p * p * 21.).exp();
+                let dust = (ridge * 1.2 + cloud * 0.85 + filament * 0.4 - 0.71).max(0.);
+                let tone = mix(rgb(0x8a668f), rgb(0x34598e), 0.5 + u * 1.3);
+                color = light(color, tone, density * dust * dust * 0.95);
+                color = light(
+                    color,
+                    rgb(0xe7b690),
+                    density * (ridge - 0.45).max(0.) * filament,
+                );
+                color = shade(color, 1. - 0.74 * (-p.abs() * 43.).exp());
+            }
+            let pixel = bytes(color, 1.);
+            for k in [0, 1, w, w + 1] {
+                let p = (x + y * w + k) * 4;
+                pixels[p..p + 4].copy_from_slice(&pixel);
+            }
+        }
+    }
+    for i in 0..67_000 {
+        let u = sample(i, 17);
+        let v = if i < 35_000 {
+            (sample(i, 73) * 2. - 1.).asin() / PI + 0.5
+        } else {
+            let theta = (u - 0.5) * TAU;
+            0.5 - (theta.sin() * 0.53 - 0.115 * theta.cos()).atan() / PI
+                + (sample(i, 19) + sample(i, 20) - 1.) * 0.115
+        };
+        let star = mix(rgb(0x95bdff), rgb(0xffcd99), sample(i, 22));
+        let brightness = sample(i, 21).powi(5);
+        let size = if i % 503 == 0 {
+            6
+        } else if i % 17 == 0 {
+            2
         } else {
             0
         };
-        sheet.star(x, y, radius, shade(color, 0.1 + 0.73 * brightness));
-    }
-    for i in 0..1400 {
-        let x = sample(i, 31) * 1200.;
-        let y = 340. - (x - 600.) * 0.48 + (sample(i, 32) + sample(i, 33) - 1.) * 170.;
-        sheet.star(
-            x as i32,
-            y as i32,
-            0,
-            shade(rgb(0xb1c4ff), sample(i, 34) * 0.65),
-        );
-    }
-}
-
-fn globe(sheet: &mut Sheet, id: usize) {
-    // Deep shadow, lit surface, high clouds and the colour of the atmosphere.
-    let (dark, mid, bright, rim) = [
-        (0x2c1736, 0xd9562c, 0xffdc91, 0xffb765),
-        (0x071638, 0x1264af, 0x4ed4f0, 0x68eaff),
-        (0x1b2342, 0x667eaf, 0xdee9ff, 0x9eb9ff),
-        (0x291247, 0x8f44cb, 0xffb6cf, 0xe9a3ff),
-        (0x002447, 0x06859e, 0x76f8bb, 0x45ffdc),
-        (0x142247, 0x879acf, 0xe2fbff, 0x8de5ff),
-        (0x220b2a, 0xa6282c, 0xffbb3c, 0xff6740),
-        (0x341934, 0xaf6745, 0xffdb92, 0xffb982),
-        (0x0d2743, 0x117c84, 0xa6db71, 0x5bffe3),
-    ][id];
-    let (dark, mid, bright, rim) = (rgb(dark), rgb(mid), rgb(bright), rgb(rim));
-    let gas = matches!(id, 0 | 3 | 7);
-    let ringed = matches!(id, 0 | 4 | 7);
-    let angle: f32 = [-0.25, 0.24, -0.4, 0.43, -0.57, 0.2, -0.3, 0.35, -0.5][id];
-    let (sin, cos) = angle.sin_cos();
-    sheet.paint(surface(id), |x, y| {
-        let (u, v) = ((x * cos + y * sin) / 104., (y * cos - x * sin) / 104.);
-        let r = u.hypot(v);
-        let distance = (r - 1.).abs();
-        let edge = (-distance * 16.).exp();
-        let mut color = rim;
-        let mut alpha = 0.43 * edge + 0.12 * (-distance * 7.).exp();
-        let equator = u.hypot(v / 0.286) * 1.07;
-        let ring = ringed && (1.18..2.22).contains(&equator);
-        if r <= 1. {
-            let z = (1. - r * r).sqrt();
-            let lighting = (-x * 0.0072 - y * 0.0052 + z * 0.27).clamp(-1., 1.);
-            let seed = id as f32 * 17.;
-            let weather = turbulence(2.2 * u + seed + z, 2.7 * v + z * 0.4);
-            let cracks = turbulence(9. * u + weather * 2.6, 9. * v + seed + z * 1.6);
-            let mut surface = if gas {
-                let latitude = v + 0.15 * z + (weather - 0.5) * 0.09;
-                let storm = ((u + 0.25) * 4.5).hypot((latitude - 0.16) * 13.);
-                let band = latitude * 45. + 0.7 * cracks + 2.3 * (-storm * storm).exp();
-                let fine = (latitude * 230. + weather * 5. + 3. * cracks).sin();
-                let stripes = band.sin() * 0.16 + (band * 0.37).cos() * 0.23 + fine * 0.083;
-                let tone = (0.46 + stripes + (cracks - 0.5) * 0.4).clamp(0., 1.);
-                let clouds = mix(mid, bright, tone);
-                mix(clouds, mid, (1. - storm) * 2.)
-            } else {
-                let coast = (weather + cracks * 0.31 - 0.65) * 12.;
-                let ocean = mix(dark, mid, 0.78 + cracks * 0.28);
-                let land = mix(mid, bright, 0.25 + cracks * 0.84);
-                let terrain = mix(ocean, land, coast);
-                let clouds = turbulence(5. * u + 3. * weather, 9. * v + z * 2. + seed);
-                mix(terrain, rgb(0xf7fffd), (clouds - 0.56) * 3.2)
-            };
-            if ringed && v < 0. && (1.22..2.18).contains(&u.hypot((v - 0.2 * z) / 0.32)) {
-                surface = shade(surface, 0.76);
-            }
-            color = mix(dark, surface, (lighting + 0.19) * 1.1);
-            color = light(color, bright, (lighting - 0.5).max(0.) * 0.52);
-            if id == 6 {
-                color = light(
-                    color,
-                    rgb(0xff611d),
-                    (1. - (cracks - 0.54).abs() * 21.).max(0.) * 1.45,
-                );
-            }
-            let backlight = 0.28 + 0.74 * lighting.max(0.);
-            color = light(color, rim, edge * backlight);
-            color = light(color, rgb(0xf4fcff), (-distance * 79.).exp() * backlight);
-            alpha = 1.;
-        }
-        // The nearer side of the inclined ring is in front of the sphere.
-        if ring && (r > 1. || v > 0.) {
-            // Average radial samples over a texel. Compression is greatest
-            // near the short axis, where unfiltered bands would shimmer.
-            let footprint = (0.011 + 0.024 * v.abs() / (0.286 * equator)) / 6.;
-            let mut opacity = 0.;
-            let mut strength = 0.;
-            for i in 0..6 {
-                let t = equator + (i as f32 - 2.5) * footprint;
-                let bands = 0.64 + 0.21 * (t * 54.).sin() + 0.1 * (t * 172.).cos();
-                let coverage = if (1.36..1.74).contains(&t) {
-                    0.8 + 0.12 * bands
-                } else if (1.22..1.36).contains(&t)
-                    || (1.81..1.98).contains(&t)
-                    || (2.04..2.18).contains(&t)
-                {
-                    bands * 0.7
-                } else {
-                    0.
-                };
-                opacity += coverage / 6.;
-                strength += bands / 6.;
-            }
-            let lit = mix(bright, rgb(0xffecd4), strength * 0.76);
-            let shadow = if u > 0.4 {
-                1. - (-v * 4.).clamp(0., 0.55)
-            } else {
-                1.
-            };
-            let dust = shade(lit, shadow * (0.61 + 0.54 * strength));
-            if r > 1. {
-                color = dust;
-                alpha = opacity;
-            } else {
-                color = mix(color, dust, opacity);
-            }
-        }
-        (color, alpha)
-    });
-}
-
-// Top-down survey corvette. Mirror the airframe, then light the port and
-// starboard sides differently so the cockpit reads against a bright planet.
-fn spacecraft(sheet: &mut Sheet) {
-    sheet.paint(HULL, |x, y| {
-        let (u, v) = (x, y.abs());
-        let mut c = rgb(0x32daff);
-        let mut alpha = (-((u + 65.) / 22.).powi(2) - ((v - 25.) / 15.).powi(2)).exp();
-        let mut plate = |points: &[(f32, f32)], paint| {
-            let mut inside = false;
-            let mut last = points[points.len() - 1];
-            for &(a, b) in points {
-                let (p, q) = last;
-                if (b > v) != (q > v) && u < (p - a) * (v - b) / (q - b) + a {
-                    inside = !inside;
+        for dy in -size..=size {
+            for dx in -size..=size {
+                let x = ((u * w as f32) as i32 + dx).rem_euclid(w as i32);
+                let y = (v * h as f32) as i32 + dy;
+                if !(0..h as i32).contains(&y) {
+                    continue;
                 }
-                last = (a, b);
+                let r = (dx as f32).hypot(dy as f32);
+                let power = if size == 6 {
+                    1.8 * (-1.3 * r).exp() + 0.15 * (-r * 0.32).exp()
+                } else {
+                    (0.17 + brightness) * (-r * 1.64).exp()
+                };
+                let p = (x as usize + y as usize * w) * 4;
+                for k in 0..3 {
+                    pixels[p + k] = (pixels[p + k] as f32 + star[k] * power) as u8;
+                }
             }
-            if inside {
-                c = rgb(paint);
-                alpha = 1.;
-            }
-        };
-        plate(
-            &[(-77., 57.), (-56., 11.), (60., 6.), (-5., 40.), (-60., 56.)],
-            0x08182b,
-        );
-        plate(
-            &[(-70., 54.), (-42., 18.), (35., 14.), (-12., 38.)],
-            0x8496b4,
-        );
-        plate(
-            &[(-70., 54.), (-18., 17.), (39., 13.), (-15., 36.)],
-            0xe7f3ff,
-        );
-        plate(
-            &[(-65., 51.), (-15., 27.), (15., 19.), (-12., 32.)],
-            0xe4692f,
-        );
-        plate(
-            &[(-53., 39.), (-8., 18.), (11., 16.), (-25., 32.)],
-            0x2a4263,
-        );
-        plate(
-            &[(-74., 58.), (-47., 47.), (-29., 46.), (-61., 57.)],
-            0x5eefff,
-        );
-        plate(
-            &[(-65., 36.), (-64., 14.), (-6., 8.), (28., 13.), (-19., 35.)],
-            0x09203c,
-        );
-        plate(
-            &[(-59., 34.), (-55., 15.), (25., 15.), (-23., 30.)],
-            0x50688b,
-        );
-        plate(
-            &[(-46., 29.), (-48., 17.), (8., 15.), (-24., 27.)],
-            0xeaf5ff,
-        );
-        plate(
-            &[(-59., 31.), (-52., 31.), (-51., 19.), (-59., 19.)],
-            0x7dc0d8,
-        );
-        plate(
-            &[(-74., 29.), (-62., 33.), (-62., 17.), (-74., 21.)],
-            0x28eeff,
-        );
-        plate(
-            &[(-70., 27.), (-62., 29.), (-62., 20.), (-70., 22.)],
-            0xffffff,
-        );
-        plate(
-            &[(-58., -1.), (-36., 19.), (8., 21.), (61., 13.), (91., -1.)],
-            0x0b1b35,
-        );
-        plate(
-            &[(-54., -1.), (-31., 16.), (6., 18.), (60., 11.), (86., -1.)],
-            0x93b4cb,
-        );
-        plate(
-            &[(-38., -1.), (-19., 8.), (-12., 16.), (42., 13.), (84., -1.)],
-            0xe9f6ff,
-        );
-        plate(
-            &[
-                (-26., -1.),
-                (-17., 5.),
-                (-11., 11.),
-                (6., 15.),
-                (15., 11.),
-                (11., -1.),
-            ],
-            0xf3722d,
-        );
-        plate(&[(1., -1.), (14., 13.), (37., 9.), (56., -1.)], 0x11304d);
-        plate(&[(9., -1.), (17., 9.), (36., 6.), (50., -1.)], 0x0a91bf);
-        plate(&[(12., -1.), (20., 4.), (32., 3.), (45., -1.)], 0x85ebf7);
-        plate(&[(50., -1.), (59., 7.), (84., -1.)], 0xffb654);
-        plate(
-            &[(-55., -1.), (-46., 9.), (-27., 9.), (-18., -1.)],
-            0x284363,
-        );
-        plate(
-            &[(-56., -1.), (-55., 6.), (-45., 6.), (-40., -1.)],
-            0x63edff,
-        );
-        if y > 0. {
-            c = shade(c, 0.76);
         }
-        (c, alpha)
+    }
+    image(w, h, pixels)
+}
+
+pub fn tint(id: usize) -> Color {
+    let [r, g, b] = match id {
+        0 | 10 | 12 => [255, 175, 91],
+        1 | 6 | 11 => [159, 161, 186],
+        4 | 15 => [255, 214, 155],
+        5 => [235, 165, 255],
+        9 => [162, 200, 255],
+        14 => [255, 128, 73],
+        _ => [100, 192, 255],
+    };
+    Color::rgb8(r, g, b)
+}
+
+pub fn body(id: usize, object: Body, sun: D3) -> LogicResult<TextureVisual3d> {
+    let w = if id == 0 {
+        1536
+    } else if object.star {
+        1024
+    } else {
+        768
+    };
+    let (dark, mid, high) = match id {
+        0 => (0x120e19, 0xb2603d, 0xffdfaf),
+        2 => (0x030c23, 0x105499, 0x74cdd1),
+        3 | 8 => (0x07172c, 0x467b9e, 0xd2f2ff),
+        5 => (0x0f1027, 0x684c98, 0xffb4d9),
+        7 => (0x001622, 0x056c78, 0x8af9ca),
+        10 => (0x140711, 0x641e14, 0xea603d),
+        12 => (0x12091a, 0xa9432c, 0xecc48e),
+        13 => (0x03091a, 0x155072, 0x9ab96f),
+        _ => (0x090913, 0x666168, 0xc7bca8),
+    };
+    let (dark, mid, high) = (rgb(dark), rgb(mid), rgb(high));
+    let texture = paint(w, w / 2, |u, v| {
+        let (x, z) = ((u - 0.5) * TAU).sin_cos();
+        let (y, radial) = ((0.5 - v) * PI).sin_cos();
+        let (x, z) = (x * radial, -z * radial);
+        let seed = id as f32 * 9.7;
+        let s = x * 3.4 + z * 1.91 + seed;
+        let t = y * 3.6 + z * 0.51;
+        let weather = turbulence(s, t);
+        let fleck = turbulence(s * 6.4 + weather * 1.9, t * 6.7 - weather);
+        let detail = turbulence(s * 34. + fleck * 2.2, t * 30. + weather * 4.);
+        if object.star {
+            let colors = match id {
+                9 => (0x6babff, 0xf4feff),
+                14 => (0xe4581c, 0xffd659),
+                _ => (0xf78a32, 0xfff8e5),
+            };
+            return bytes(
+                mix(
+                    rgb(colors.0),
+                    rgb(colors.1),
+                    fleck * 0.7 + detail * 0.91 - 0.13,
+                ),
+                1.,
+            );
+        }
+        let light_angle = x * sun.0 as f32 + y * sun.1 as f32 + z * sun.2 as f32;
+        let base = if matches!(id, 0 | 5 | 12) {
+            let lat = y + (weather - 0.5) * 0.042 + (fleck - 0.5) * 0.023;
+            let storm = ((x + 0.23) * 5.).hypot((y + 0.18) * 14.);
+            let bands = lat * 55. + 2.3 * (-storm * storm).exp();
+            let swirls = 0.5
+                + 0.23 * bands.sin()
+                + 0.17 * (bands * 0.34).cos()
+                + 0.09 * (lat * 231. + detail).sin()
+                + 0.08 * (lat * 501. + fleck).cos()
+                + 0.25 * (detail - 0.5);
+            mix(mix(mid, high, swirls), mid, (1. - storm) * 2.)
+        } else if matches!(id, 1 | 6 | 11) {
+            let mut rock = mix(
+                mid,
+                high,
+                weather * 1.7 + fleck * 0.65 + detail * 0.9 - 1.16,
+            );
+            for level in [6., 18., 43.] {
+                let a = x * level + 7.4 * z;
+                let b = y * level + z * 3.3;
+                let seed = sample(a.floor() as i32, b.floor() as i32);
+                let r = (a.rem_euclid(1.) - 0.5).hypot(b.rem_euclid(1.) - 0.5);
+                let basin = if seed > 0.35 { 0. } else { seed };
+                if r < basin {
+                    rock = shade(rock, 0.58 + 0.53 * a.rem_euclid(1.));
+                } else if r < basin + 0.025 {
+                    rock = shade(rock, 1.31);
+                }
+            }
+            rock
+        } else {
+            let islands = weather + 0.19 * fleck + 0.09 * detail;
+            let ground = mix(
+                shade(mid, 0.72 + 0.4 * weather),
+                high,
+                (islands - 0.64) * 13.,
+            );
+            let clouds = turbulence(x * 7. + z * 2.4 + weather, y * 11. + z * 1.3);
+            mix(
+                ground,
+                rgb(0xf3faff),
+                (clouds + fleck * 0.16 + detail * 0.08 - 0.62) * 4.,
+            )
+        };
+        let mut illumination = light_angle.max(0.).sqrt();
+        if object.rings && sun.1.abs() > 0.01 {
+            let distance = -y / sun.1 as f32;
+            let r = (x + distance * sun.0 as f32).hypot(z + distance * sun.2 as f32);
+            if distance > 0. && (1.24..2.06).contains(&r) {
+                illumination *= if (1.4..1.77).contains(&r) { 0.36 } else { 0.68 };
+            }
+        }
+        let mut color = mix(dark, base, illumination);
+        if id == 10 {
+            color = light(
+                color,
+                rgb(0xff711e),
+                (1. - (fleck - 0.52).abs() * 24.).max(0.) * 1.4,
+            );
+        }
+        bytes(color, 1.)
     });
-    sheet.paint(PLUME, |x, y| {
-        let f = ((x + 92.) / 184.).clamp(0., 1.);
-        let spread = y.abs() / (2. + 9. * f);
-        let heat = f.powf(1.6) * (-spread * spread).exp();
-        let haze = 0.5 * f * (-spread * 0.8).exp();
-        (
-            mix(rgb(0x1381ff), rgb(0xe5ffff), heat * 1.7),
-            heat * 2.9 + haze,
+    image(w, w / 2, texture)
+}
+
+pub fn rings(sun: D3) -> LogicResult<TextureVisual3d> {
+    let pixels = paint(1024, 256, |u, v| {
+        let r = 1.24 + u * 0.82;
+        let (x, z) = (v * TAU).sin_cos();
+        let along = (-x * sun.0 as f32 - z * sun.2 as f32) * r;
+        let shadow = if along > 0. && r * r - along * along < 1. {
+            0.16
+        } else {
+            1.
+        };
+        let grain =
+            0.5 + 0.23 * (u * 62.).sin() + 0.16 * (u * 230.).sin() + 0.09 * (u * 580.).cos();
+        let alpha = if (0.58..0.65).contains(&u) || (0.89..0.92).contains(&u) {
+            0.07
+        } else if (0.23..0.58).contains(&u) {
+            0.91
+        } else {
+            0.34 + 0.42 * grain
+        };
+        bytes(
+            shade(mix(rgb(0xb68b63), rgb(0xffecd5), grain), shadow),
+            alpha,
         )
     });
+    Ok(image(1024, 256, pixels)?.with_mipmaps(true))
 }
 
-fn instruments(sheet: &mut Sheet) {
-    let white = [255.; 3];
-    sheet.paint(SOLID, |_, _| (white, 1.));
-    sheet.paint(POINT, |x, y| (white, 10.5 - x.hypot(y)));
-    sheet.paint(SPARK, |x, y| {
+pub fn glow(star: bool) -> LogicResult<TextureVisual3d> {
+    let size = 512;
+    let pixels = paint(size, size, |u, v| {
+        let (x, y) = (2. * u - 1., 2. * v - 1.);
         let r = x.hypot(y);
-        let flare = (-(x * y).abs() * 0.6 - r * 0.19).exp();
-        (white, 0.44 * (-r * 0.22).exp() + flare + 1.5 - r.min(1.5))
-    });
-    sheet.paint(BEACON, |x, y| {
-        let chevron = x + y.abs() * 0.94;
-        let edge = (y.abs() - 28.).max(chevron - 26.).max(3. - chevron);
-        let shadow = edge < 4.;
-        if edge <= 0. {
-            (white, 1.)
+        let alpha = if star {
+            let flare = (-y.abs() * 145. - x.abs() * 3.8).exp() * 0.45;
+            1.48 * (-r * 15.).exp() + 0.34 * (-r * 4.8).exp() + flare
         } else {
-            (rgb(0x06142b), if shadow { 0.7 } else { 0. })
-        }
-    });
-    sheet.paint(FADE, |_, y| {
-        (rgb(0x030919), 0.99 * ((80. - y) / 160.).powf(1.13))
-    });
-    sheet.paint(TAG, |x, y| {
-        let r = (x.abs() - 164.).max(0.).hypot(y);
-        (rgb(0x071023), 0.86 * (27. - r).clamp(0., 1.))
-    });
-    sheet.paint(EMBLEM, |x, y| {
-        let u = 0.9 * x - 0.436 * y;
-        let v = 0.9 * y + 0.436 * x;
-        let line = (u.hypot(3.5 * v) - 49.).abs();
-        let disc = x.hypot(y);
-        let star = x.abs().sqrt() + y.abs().sqrt() < 5.3;
-        let ring = (disc - 34.).abs() < 2.3 && (v.abs() > 14. || u < 0.);
-        if star {
-            (rgb(0xffdc8c), 1.)
-        } else {
-            (
-                rgb(0x67ecf7),
-                if ring || line < 3. && (disc > 34. || v > 0.) {
-                    1.
-                } else {
-                    0.
-                },
-            )
-        }
-    });
-    sheet.paint(RADAR, |x, y| {
-        let r = x.hypot(y);
-        let axis = x.abs().min(y.abs()) < 0.8;
-        let tick = (y.atan2(x) * 16.).sin().abs() < 0.15 && r > 105.;
-        if r > 120. {
-            return (white, 0.);
-        }
-        if (r - 117.).abs() < 1.4 || tick {
-            return (rgb(0x84dcec), 0.62);
-        }
-        if (r - 77.).abs() < 0.9 || (r - 37.).abs() < 0.9 || axis {
-            return (rgb(0x4989a3), 0.48);
-        }
-        (rgb(0x071327), 0.82)
-    });
-    sheet.paint(RIPPLE, |x, y| {
-        let angle = y.atan2(x);
-        let r = x.hypot(y);
-        let arc = (angle * 4.).cos() > -0.42;
-        let dash = (angle * 48.).cos() > 0.8;
-        let opacity = if arc {
-            0.8
-        } else if dash {
-            0.6
-        } else {
-            0.
+            let d = (r * 1.25 - 1.).abs();
+            0.99 * (-d * 145.).exp() + 0.27 * (-d * 22.).exp()
         };
-        (white, opacity * (2.3 - (r - 144.).abs()).clamp(0., 1.))
+        falloff(alpha * (1. - r).clamp(0., 0.06) / 0.06)
     });
-    sheet.paint(MOON, |x, y| {
-        let r = x.hypot(y) / 62.;
-        if r > 1. {
-            return (rgb(0x74bded), 0.33 * (-28. * (r - 1.)).exp());
-        }
-        let z = (1. - r * r).sqrt();
-        let terrain = turbulence(x / 11., y / 11.);
-        let light = (-x * 0.014 - y * 0.007 + z * 0.27).clamp(0., 1.);
-        let c = mix(rgb(0x1b1834), rgb(0xefe6d5), light * (0.42 + terrain));
-        (c, 1.)
-    });
+    image(size, size, pixels)
 }
 
-pub fn pixels() -> Vec<u8> {
-    let mut sheet = Sheet(vec![0; WIDTH * HEIGHT * 4]);
-    nebula(&mut sheet);
-    for id in 0..super::game::TOTAL {
-        globe(&mut sheet, id);
-    }
-    spacecraft(&mut sheet);
-    instruments(&mut sheet);
-    sheet.0
+// Split dim emissions between RGB and alpha to preserve twilight gradients
+// at the end of the eight-bit transparency range.
+fn falloff(intensity: f32) -> [u8; 4] {
+    let alpha = intensity.clamp(0., 1.).sqrt();
+    bytes([255. * alpha.sqrt(); 3], alpha)
+}
+
+pub fn corona() -> LogicResult<TextureVisual3d> {
+    let pixels = paint(768, 768, |u, v| {
+        let (x, y) = (u * 2. - 1., v * 2. - 1.);
+        let r = x.hypot(y);
+        if !(0.61..1.).contains(&r) {
+            return [0; 4];
+        }
+        let (a, b) = (x / r, y / r);
+        let distance = (r * 1.58 - 1.).max(0.);
+        let gas = turbulence(a * 18. + r, b * 18. - r);
+        let strands = turbulence(a * 92. + 3. * gas, b * 92. + 4. * r);
+        let plume = (gas * strands * 3.9).powi(2);
+        falloff(0.84 * (-distance * 46.).exp() + 0.47 * plume * (-distance * 11.).exp())
+    });
+    image(768, 768, pixels)
 }

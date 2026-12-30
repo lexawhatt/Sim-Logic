@@ -1,17 +1,11 @@
-//! Campaign rules. Province indices are stable for one map, independent of ECS entity IDs.
-
-use super::map::{Atlas, COUNT, TOWNS};
+//! An order picks a direction and a defender. Every tick its advancing edge
+//! comes from the current ownership grid, so a counterattack can cut it off.
+use super::map::*;
 use sim_logic::prelude::*;
 
 pub const PLAYER: usize = 0;
-pub const FREE: usize = 4;
-pub const CAPITALS: [usize; 4] = [7, 12, 23, 27];
-pub const GOAL: usize = 18;
-pub const TRAVEL: u64 = 40;
-pub const DAY: u64 = 120;
-pub const RECRUIT_COST: u32 = 10;
-pub const MILL_COST: u32 = 18;
-pub const SQUAD: u32 = 8;
+pub const GOAL: usize = 55;
+pub const SECOND: u64 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -23,344 +17,263 @@ pub enum Phase {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Province {
-    pub owner: usize,
-    pub troops: u32,
-    pub mill: bool,
-    pub linked: bool,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct March {
-    pub owner: usize,
+pub struct Wave {
     pub target: usize,
-    pub troops: u32,
-    pub arrival: u64,
+    pub focus: usize,
+    pub strength: u32,
 }
 
 #[derive(Resource, Clone)]
 pub struct Campaign {
-    pub tiles: [Province; COUNT],
-    pub steel: [u32; 4],
-    pub routes: [Option<March>; COUNT],
-    pub selected: usize,
-    pub percent: u32,
-    pub speed: u8,
-    pub phase: Phase,
+    pub owner: Vec<usize>,
+    pub area: [usize; SIDES],
+    pub reserve: [u32; SIDES],
+    pub waves: [Option<Wave>; SIDES],
     pub tick: u64,
-    pub message: String,
+    pub orders: u32,
+    pub eliminated: u32,
+    pub phase: Phase,
+    pub percent: u32,
+    pub message: &'static str,
+    pub dragging: bool,
 }
 
 impl Campaign {
     pub fn new(map: &Atlas) -> Self {
-        let mut state = Self {
-            tiles: std::array::from_fn(|i| Province {
-                owner: FREE,
-                troops: 4 + (i as u32 * 5) % 7,
-                mill: [8, 17, 19, 26].contains(&i),
-                linked: false,
-            }),
-            steel: [24; 4],
-            routes: [None; COUNT],
-            selected: CAPITALS[PLAYER],
-            percent: 75,
-            speed: 1,
-            phase: Phase::Ready,
-            tick: 0,
-            message:
-                "Click Aster east of Veyra or press Enter to take its mill and start the clock."
-                    .into(),
-        };
-        for (side, homes) in [
-            [0, 6, 7, 15],
-            [5, 11, 12, 13],
-            [22, 23, 30, 31],
-            [27, 28, 33, 34],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            for i in homes {
-                let capital = i == CAPITALS[side];
-                state.tiles[i] = Province {
-                    owner: side,
-                    troops: if capital { 34 } else { 16 },
-                    mill: capital,
-                    linked: false,
-                };
+        let mut owner: Vec<_> = map
+            .land
+            .iter()
+            .map(|&land| if land { FREE } else { SEA })
+            .collect();
+        let mut area = [0; SIDES];
+        // Give every home the same 276 cells. Distort the outer shoreline
+        // differently at each start, keeping the center clear for its label.
+        for (side, &(x, y)) in STARTS.iter().enumerate() {
+            let home = index(x, y);
+            let mut patch = Vec::new();
+            for (p, &cell) in owner.iter().enumerate() {
+                let radius = distance(p, home);
+                if cell == FREE && radius < 320 {
+                    let wobble = if radius < 45 {
+                        0
+                    } else {
+                        let x = p % WIDTH;
+                        let y = p / WIDTH;
+                        let phase = side as f32 * 13.;
+                        (27. * (0.48 * x as f32 + phase).sin()
+                            + 21. * (0.52 * y as f32 - phase).cos()
+                            + 12. * (0.81 * x as f32 + 0.33 * y as f32).cos())
+                            as i32
+                            + 65
+                    };
+                    patch.push((radius + wobble, p));
+                }
+            }
+            patch.sort_unstable();
+            for (_, p) in patch {
+                if p == home || neighbors(p).iter().any(|&q| owner[q] == side) {
+                    owner[p] = side;
+                    area[side] += 1;
+                    if area[side] == 276 {
+                        break;
+                    }
+                }
             }
         }
-        state.reconnect(map);
-        state
+        Self {
+            owner,
+            area,
+            reserve: [1040; SIDES],
+            waves: [None; SIDES],
+            tick: 0,
+            orders: 0,
+            eliminated: 0,
+            phase: Phase::Ready,
+            percent: 40,
+            dragging: false,
+            message: "Click pale land or press Enter",
+        }
     }
 
     pub fn finished(&self) -> bool {
         matches!(self.phase, Phase::Victory | Phase::Defeat)
     }
 
-    pub fn army_size(&self, side: usize) -> u32 {
-        let garrisons: u32 = self
-            .tiles
-            .iter()
-            .filter(|p| p.owner == side)
-            .map(|p| p.troops)
-            .sum();
-        let marching: u32 = self
-            .routes
-            .iter()
-            .flatten()
-            .filter(|a| a.owner == side)
-            .map(|a| a.troops)
-            .sum();
-        garrisons + marching
-    }
-
-    pub fn linked_count(&self, side: usize) -> usize {
-        self.tiles
-            .iter()
-            .filter(|p| p.owner == side && p.linked)
-            .count()
-    }
-
     pub fn income(&self, side: usize) -> u32 {
-        self.tiles
-            .iter()
-            .filter(|p| p.owner == side && p.linked)
-            .map(|p| if p.mill { 4 } else { 1 })
-            .sum()
+        let area = self.area[side] as u32;
+        if area == 0 {
+            return 0;
+        }
+        let balance = self.reserve[side];
+        // The human starts in the middle with more exposed fronts. A modest
+        // production advantage offsets that starting position against 11 bots.
+        let cells_per_recruit = if side == PLAYER { 4 } else { 6 };
+        (12 + area / cells_per_recruit + balance / 25).min((area * 6).saturating_sub(balance))
     }
 
-    // Only a path through provinces of the same color can carry supplies.
-    pub fn reconnect(&mut self, map: &Atlas) {
-        for tile in &mut self.tiles {
-            tile.linked = false;
+    fn touches(&self, side: usize, target: usize) -> bool {
+        self.owner.iter().enumerate().any(|(p, &owner)| {
+            owner == side && neighbors(p).into_iter().any(|q| self.owner[q] == target)
+        })
+    }
+
+    pub fn recall(&mut self, side: usize) {
+        if let Some(wave) = self.waves[side].take() {
+            self.reserve[side] += wave.strength;
         }
-        for (side, &capital) in CAPITALS.iter().enumerate() {
-            if self.tiles[capital].owner != side {
+    }
+
+    pub fn send(&mut self, side: usize, focus: usize, percent: u32) -> bool {
+        let target = self.owner[focus];
+        let issue = if target == SEA || target == side {
+            Some("Choose land or a rival.")
+        } else if !self.touches(side, target) {
+            Some("No shared border. Grow closer.")
+        } else if self.reserve[side] < 2 {
+            Some("Let your reserve grow.")
+        } else {
+            None
+        };
+        if let Some(reason) = issue {
+            if side == PLAYER {
+                self.message = reason;
+            }
+            return false;
+        }
+        // Re-aiming carries the remaining expedition forward in full.
+        let amount = (self.reserve[side] * percent / 100).max(1);
+        self.reserve[side] -= amount;
+        let strength = amount + self.waves[side].map_or(0, |w| w.strength);
+        self.waves[side] = Some(Wave {
+            target,
+            focus,
+            strength,
+        });
+        if side == PLAYER {
+            self.orders += 1;
+            self.message = "Click again to redirect.";
+            if self.phase == Phase::Ready {
+                self.phase = Phase::Running;
+            }
+        }
+        true
+    }
+
+    fn push_front(&mut self, side: usize, mut wave: Wave) {
+        // Favor compact borders and the direction of the pointer. Only cells
+        // touching our land at the beginning of this pulse are eligible.
+        let mut edge = Vec::new();
+        for (p, &owner) in self.owner.iter().enumerate() {
+            if owner != wave.target {
                 continue;
             }
-            let mut pending = vec![capital];
-            self.tiles[capital].linked = true;
-            while let Some(from) = pending.pop() {
-                for (to, tile) in self.tiles.iter_mut().enumerate() {
-                    if tile.owner == side && !tile.linked && map.borders[from][to] {
-                        tile.linked = true;
-                        pending.push(to);
-                    }
-                }
+            let support = neighbors(p)
+                .into_iter()
+                .filter(|&q| self.owner[q] == side)
+                .count() as i32;
+            if support > 0 {
+                let priority = distance(p, wave.focus) - support * 340
+                    + ((p as u64 * 37 + self.tick) % 107) as i32;
+                edge.push((priority, p));
             }
         }
-    }
-
-    pub fn guard(&self, target: usize) -> u32 {
-        let tile = self.tiles[target];
-        let capital = CAPITALS.get(tile.owner) == Some(&target);
-        tile.troops + if capital { 4 } else { 0 }
-    }
-
-    pub fn column(&self, from: usize, percent: u32) -> u32 {
-        let available = self.tiles[from].troops - 1;
-        if available == 0 {
+        edge.sort_unstable();
+        let foe = wave.target;
+        let resistance = if foe == FREE {
             0
         } else {
-            (available * percent / 100).max(1)
-        }
-    }
-
-    pub fn buy(&mut self, side: usize, at: usize, mill: bool) -> Result<(), &'static str> {
-        let tile = &mut self.tiles[at];
-        if tile.owner != side || !tile.linked {
-            return Err("Reconnect this province to your capital first.");
-        }
-        let price = if mill { MILL_COST } else { RECRUIT_COST };
-        if mill && tile.mill {
-            return Err("This province already has a mill.");
-        }
-        if self.steel[side] < price {
-            return Err("Not enough steel. Income arrives at the start of each day.");
-        }
-        if mill {
-            tile.mill = true;
-        } else {
-            tile.troops += SQUAD;
-        }
-        self.steel[side] -= price;
-        Ok(())
-    }
-
-    pub fn march(
-        &mut self,
-        map: &Atlas,
-        from: usize,
-        to: usize,
-        percent: u32,
-    ) -> Result<(), &'static str> {
-        if !map.borders[from][to] {
-            return Err("No crossing. Choose a highlighted neighbor.");
-        }
-        let source = self.tiles[from];
-        if source.owner == FREE || (!source.linked && self.tiles[to].owner != source.owner) {
-            return Err("Cut off. Transfer to a friendly neighbor or reconnect your line.");
-        }
-        if self.routes[from].is_some() {
-            return Err("One army from here is already marching.");
-        }
-        let troops = self.column(from, percent);
-        if troops == 0 {
-            return Err("Keep one defender at home. Recruit more troops with Q.");
-        }
-        self.tiles[from].troops -= troops;
-        self.routes[from] = Some(March {
-            owner: source.owner,
-            target: to,
-            troops,
-            arrival: self.tick + TRAVEL,
-        });
-        if self.phase == Phase::Ready {
-            self.phase = Phase::Running;
-        }
-        Ok(())
-    }
-
-    // The current garrison fights. Orders cannot lock in an old preview.
-    fn arrive(&mut self, map: &Atlas, from: usize, army: March) {
-        let to = army.target;
-        let name = TOWNS[to].0;
-        let defender = self.tiles[to].owner;
-        if defender == army.owner {
-            self.tiles[to].troops += army.troops;
-            if army.owner == PLAYER {
-                self.message = format!("{name} received {} reinforcements.", army.troops);
+            (self.reserve[foe] / self.area[foe].max(1) as u32).min(6)
+        };
+        let cost = if foe == FREE { 1 } else { 2 + resistance };
+        let width = 20 + self.area[side] / 65;
+        for &(_, p) in edge.iter().take(width) {
+            if wave.strength < cost {
+                break;
             }
-            return;
-        }
-        let guard = self.guard(to);
-        if army.troops <= guard {
-            self.tiles[to].troops = self.tiles[to].troops.saturating_sub(army.troops).max(1);
-            if army.owner == PLAYER {
-                self.message = format!("{name} held. Reinforce or send another column.");
-            } else if defender == PLAYER {
-                self.message = format!("Your army held {name}.");
-            }
-            return;
-        }
-
-        self.tiles[to].owner = army.owner;
-        self.tiles[to].troops = army.troops - guard;
-        if army.owner == PLAYER {
-            self.message = format!("{name} captured. Move fresh troops up from the rear.");
-            if self.selected == from {
-                self.selected = to;
-            }
-        } else if defender == PLAYER {
-            self.message = format!("{name} fell to {}.", TOWNS[CAPITALS[army.owner]].0);
-            if self.selected == to {
-                self.selected = CAPITALS[PLAYER];
-            }
-        }
-        if CAPITALS.get(defender) == Some(&to) {
-            // A fallen capital dissolves the defeated faction's field armies.
-            for tile in &mut self.tiles {
-                if tile.owner == defender {
-                    tile.owner = FREE;
-                }
-            }
-            for order in &mut self.routes {
-                if order.is_some_and(|army| army.owner == defender) {
-                    *order = None;
+            wave.strength -= cost;
+            self.owner[p] = side;
+            self.area[side] += 1;
+            if foe != FREE {
+                self.area[foe] -= 1;
+                self.reserve[foe] = self.reserve[foe].saturating_sub(resistance + 1);
+                if self.area[foe] == 0 {
+                    self.reserve[foe] = 0;
+                    self.waves[foe] = None;
+                    self.eliminated += 1;
                 }
             }
         }
-        self.reconnect(map);
-        let last = CAPITALS
-            .iter()
-            .enumerate()
-            .filter(|&(i, &c)| self.tiles[c].owner == i)
-            .count()
-            == 1;
-        if self.tiles[CAPITALS[PLAYER]].owner != PLAYER
-            || (army.owner != PLAYER && self.linked_count(army.owner) >= GOAL)
-        {
-            self.phase = Phase::Defeat;
-            self.message = format!(
-                "{} controls the coast. Press R to start a new campaign.",
-                TOWNS[CAPITALS[army.owner]].0
-            );
-        } else if self.linked_count(PLAYER) >= GOAL || last {
-            self.phase = Phase::Victory;
-            self.message = "The coast belongs to Veyra. Press R for another campaign.".into();
+        self.waves[side] = Some(wave);
+        if edge.is_empty() || wave.strength < cost {
+            self.recall(side);
+            if side == PLAYER {
+                self.message = "Click land or a touching rival.";
+            }
         }
     }
 
-    fn payday(&mut self) {
-        for side in 0..CAPITALS.len() {
-            self.steel[side] += self.income(side);
+    fn plan(&mut self, side: usize) {
+        if self.area[side] == 0 || self.waves[side].is_some() {
+            return;
         }
-        for tile in &mut self.tiles {
-            if tile.owner == FREE {
+        // Pick open land first. Rotate each bot's preferred opponent so
+        // twelve armies do not all pile onto the same weakened neighbor.
+        let mut best = None;
+        for (p, &owner) in self.owner.iter().enumerate() {
+            if owner != side {
                 continue;
             }
-            if !tile.linked {
-                tile.troops = tile.troops.saturating_sub(1).max(1);
-            } else if tile.mill {
-                tile.troops += 1;
+            for q in neighbors(p) {
+                let foe = self.owner[q];
+                if foe == SEA || foe == side {
+                    continue;
+                }
+                let score = if foe == FREE {
+                    0
+                } else {
+                    10 + ((self.tick / 127 * 71 + side as u64 * 17 + foe as u64 * 37) % 23) as u32
+                };
+                let choice = (score, (q as u64 * 137 + self.tick * 31) % 997, q);
+                best = Some(best.map_or(choice, |v| std::cmp::min(v, choice)));
             }
+        }
+        if let Some((score, _, p)) = best {
+            let fraction = if score == 0 { 30 } else { 25 };
+            self.send(side, p, fraction);
         }
     }
 
     pub fn advance(&mut self, map: &Atlas) {
-        for _ in 0..self.speed {
-            if self.phase != Phase::Running {
+        if self.phase != Phase::Running {
+            return;
+        }
+        self.tick += 1;
+        if self.tick.is_multiple_of(SECOND) {
+            for side in 0..SIDES {
+                self.reserve[side] += self.income(side);
+            }
+        }
+        for side in 1..SIDES {
+            let grace = SECOND * 3;
+            if self.tick >= grace && (self.tick - grace) % (95 + side as u64 * 2) == side as u64 * 2
+            {
+                self.plan(side);
+            }
+        }
+        // Rotate priority on contested ground rather than favoring one color.
+        for offset in 0..SIDES {
+            let side = (offset + self.tick as usize) % SIDES;
+            if let Some(wave) = self.waves[side] {
+                self.push_front(side, wave);
+            }
+            if self.area[PLAYER] == 0 || self.area[side] * 100 >= map.size * GOAL {
+                self.phase = if self.area[PLAYER] > 0 && side == PLAYER {
+                    Phase::Victory
+                } else {
+                    Phase::Defeat
+                };
                 return;
             }
-            self.tick += 1;
-            for i in 0..COUNT {
-                if let Some(army) = self.routes[i]
-                    && army.arrival == self.tick
-                {
-                    self.routes[i] = None;
-                    self.arrive(map, i, army);
-                    if self.finished() {
-                        return;
-                    }
-                }
-            }
-            if self.tick.is_multiple_of(DAY) {
-                self.payday();
-            }
-            // Stagger decisions so three rivals do not all move in lockstep.
-            for side in 1..CAPITALS.len() {
-                if self.tick >= 2 * DAY && self.tick % DAY == side as u64 * 17 {
-                    self.plan(map, side);
-                }
-            }
-        }
-    }
-
-    fn plan(&mut self, map: &Atlas, side: usize) {
-        let mut best = None;
-        for (from, tile) in self.tiles.iter().enumerate() {
-            if tile.owner != side || !tile.linked || self.routes[from].is_some() {
-                continue;
-            }
-            for (to, target) in self.tiles.iter().enumerate() {
-                if !map.borders[from][to] || target.owner == side {
-                    continue;
-                }
-                let odds = self.column(from, 75) as i64 - i64::from(self.guard(to));
-                let score = odds
-                    + 6 * i64::from(target.mill)
-                    + 9 * i64::from(CAPITALS.get(target.owner) == Some(&to));
-                best = best.max(Some((score, from, to)));
-            }
-        }
-        let Some((_, from, to)) = best else { return };
-        let _ = self.buy(side, from, false);
-        if self.column(from, 75) > self.guard(to) {
-            let _ = self.march(map, from, to, 75);
-        }
-        if self.steel[side] >= MILL_COST + RECRUIT_COST {
-            let _ = self.buy(side, from, true);
         }
     }
 }

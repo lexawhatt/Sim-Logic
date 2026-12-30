@@ -6,9 +6,12 @@ use sim_logic::prelude::*;
 pub enum Part {
     Iris,
     Cannon,
+    Needle,
+    Sparks,
     Drone(usize),
     Shadow(usize),
     Orb(usize),
+    Rocket(usize),
     Cell(usize),
 }
 
@@ -27,8 +30,8 @@ impl Station {
     pub fn new() -> LogicResult<Self> {
         let mut view = View3d::new(Vec3::new(0., EYE, 8.)?, Vec3::new(0., EYE, 0.)?)?;
         view.set_surface_policy(ThreeDSurfacePolicy::Native);
-        view.set_background(Color::rgb8(44, 42, 93))?;
-        view.set_fog(Some(Fog3d::new(Color::rgb8(91, 72, 119), 11., 0.02)?));
+        view.set_background(Color::rgb8(55, 66, 90))?;
+        view.set_fog(Some(Fog3d::new(Color::rgb8(111, 137, 158), 12., 0.009)?));
         let walls = MeshVisual3d::with_surface(
             station::foundry()?,
             Transform3d::IDENTITY,
@@ -51,6 +54,8 @@ impl Station {
         };
         add(Part::Iris, &station::iris()?)?;
         add(Part::Cannon, &models::cannon()?)?;
+        add(Part::Needle, &models::needle()?)?;
+        add(Part::Sparks, &models::sparks()?)?;
         let shadow = models::shadow()?;
         for i in 0..MAX_DRONES {
             add(Part::Drone(i), &frames.0[0])?;
@@ -59,6 +64,10 @@ impl Station {
         let cell = models::cell()?;
         for i in 0..CELLS.len() {
             add(Part::Cell(i), &cell)?;
+        }
+        let rocket = models::rocket()?;
+        for i in 0..MAX_ROCKETS {
+            add(Part::Rocket(i), &rocket)?;
         }
         let orb = models::orb()?;
         for i in 0..MAX_ORBS {
@@ -86,7 +95,7 @@ impl Station {
 }
 
 pub fn fov(game: &Match) -> f32 {
-    (67. + game.dash * 52.).to_radians()
+    (71. + game.jump * 17. + (game.velocity.length() - 8.8).max(0.) * 0.52).to_radians()
 }
 
 fn place([x, y, z]: Point, rotation: Rotation3d, scale: f32) -> LogicResult<Transform3d> {
@@ -102,12 +111,13 @@ fn weapon(game: &Match, eye: Vec3, camera: Rotation3d) -> LogicResult<Transform3
     let lowered = (game.reload * std::f32::consts::PI / 1.1).sin();
     let swing = game.walk.sin();
     let offset = Vec3::new(
-        0.184 + 0.008 * swing,
+        0.15 + 0.009 * swing,
         -0.165 + game.clock.sin() * 0.003 - 0.006 * swing.abs() - 0.15 * lowered,
-        -0.417 + kick * 0.04,
+        -0.474 + kick * 0.055,
     )?;
     let position = eye.checked_add(camera.rotate(offset)?)?;
-    let rotation = Rotation3d::from_euler_xyz(kick * 0.133, 0.14, -lowered * 0.53)?.then(camera)?;
+    let rotation =
+        Rotation3d::from_euler_xyz(kick * 0.15, 0.168, 0.18 - lowered * 0.78)?.then(camera)?;
     Ok(Transform3d::new(
         position,
         rotation,
@@ -121,7 +131,7 @@ pub fn animate(
     mut view: ResMut<View3d>,
     mut parts: Query<(&Part, &mut MeshVisual3d)>,
 ) -> LogicResult {
-    let eye = Vec3::new(game.p.x(), EYE, game.p.y())?;
+    let eye = Vec3::new(game.p.x(), game.eye(), game.p.y())?;
     let camera = Rotation3d::from_euler_xyz(game.pitch, -game.yaw, 0.)?;
     let forward = camera.rotate(Vec3::new(0., 0., -1.)?)?;
     view.set_pose(eye, eye.checked_add(forward)?)?;
@@ -130,20 +140,46 @@ pub fn animate(
         WorldLength::new(0.045)?,
         WorldLength::new(105.)?,
     )?;
+    let cannon = weapon(&game, eye, camera)?;
     for (part, mut visual) in &mut parts {
         let transform = match *part {
-            Part::Cannon => Some(weapon(&game, eye, camera)?),
+            Part::Cannon => {
+                visual.set_color(if game.charge > 0. {
+                    Color::rgb(1., 0.56, 0.23)
+                } else {
+                    Color::WHITE
+                })?;
+                Some(cannon)
+            }
+            Part::Needle => {
+                // The needle pivots in the local plane of the moving breech.
+                let [x, y, z] = models::DIAL;
+                let pivot = cannon.transform_point(Vec3::new(x, y, z + 0.004)?)?;
+                let fraction = f32::from(game.magazine) / f32::from(MAGAZINE);
+                let angle = (0.66 - 0.75 * fraction) * std::f32::consts::TAU;
+                let turn = Rotation3d::from_axis_angle(Vec3::Z, angle)?;
+                Some(Transform3d::new(
+                    pivot,
+                    turn.then(cannon.rotation())?,
+                    cannon.scale(),
+                )?)
+            }
+            Part::Sparks => Some(place(
+                [0., 0.25 + 0.22 * game.clock.sin(), 0.],
+                Rotation3d::from_axis_angle(Vec3::Y, game.clock * 0.39)?,
+                1.,
+            )?),
             Part::Iris => Some(place(
                 station::RIFT,
-                Rotation3d::from_axis_angle(Vec3::Z, game.clock * 0.085)?,
-                1.,
+                Rotation3d::from_axis_angle(Vec3::Z, game.clock * 0.19)?,
+                1.58,
             )?),
             Part::Drone(i) | Part::Shadow(i) => {
                 if let Some(drone) = game.drones.get(i) {
                     let p = drone.p;
                     if matches!(part, Part::Shadow(_)) {
                         Some(place(
-                            [p.x(), 0.029, p.y()],
+                            [p.x(), floor(p) + 0.029, p.y()],
                             Rotation3d::IDENTITY,
                             drone.kind.size(),
                         )?)
@@ -161,7 +197,7 @@ pub fn animate(
                         let spin = Rotation3d::from_euler_xyz(
                             0.,
                             d.x().atan2(d.y()),
-                            0.08 * (game.clock + i as f32).sin(),
+                            0.18 * (game.clock * 1.24 + i as f32).sin(),
                         )?;
                         Some(place([p.x(), drone.y, p.y()], spin, drone.kind.size())?)
                     }
@@ -173,8 +209,26 @@ pub fn animate(
                 if game.cells[i] == 0. {
                     let p = CELLS[i];
                     Some(place(
-                        [p.x(), 0.76 + 0.12 * (game.clock * 2.).sin(), p.y()],
+                        [
+                            p.x(),
+                            floor(p) + 0.76 + 0.12 * (game.clock * 2.).sin(),
+                            p.y(),
+                        ],
                         Rotation3d::from_axis_angle(Vec3::Y, game.clock * 1.6)?,
+                        1.,
+                    )?)
+                } else {
+                    None
+                }
+            }
+            Part::Rocket(i) => {
+                if let Some(rocket) = game.rockets.get(i) {
+                    let v = rocket.velocity;
+                    let pitch = -rocket.vertical.atan2(v.length());
+                    let yaw = v.x().atan2(v.y());
+                    Some(place(
+                        [rocket.p.x(), rocket.y, rocket.p.y()],
+                        Rotation3d::from_euler_xyz(pitch, yaw, 0.)?,
                         1.,
                     )?)
                 } else {
@@ -184,7 +238,7 @@ pub fn animate(
             Part::Orb(i) => {
                 if let Some(orb) = game.orbs.get(i) {
                     Some(place(
-                        [orb.p.x(), EYE, orb.p.y()],
+                        [orb.p.x(), orb.y, orb.p.y()],
                         Rotation3d::from_euler_xyz(game.clock * 5., 0., game.clock * 7.)?,
                         1.,
                     )?)

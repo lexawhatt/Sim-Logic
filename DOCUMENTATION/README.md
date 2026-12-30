@@ -31,10 +31,14 @@ single input through the rules to the image. Start from the
 
 | Project | First experiment | Verify the result |
 | --- | --- | --- |
-| [Rift Surge](examples/Rift-Surge.md) | Fire through a gap, then aim at a pillar. Which shots land? | [Combat tests](../tests/rift_surge.rs) |
+| [Rift Surge](examples/Rift-Surge.md) | Compare a ground jump, a launch pad and a rocket jump. | [Combat tests](../tests/rift_surge.rs) |
 | [Breakshift](examples/Breakshift.md) | Remove a support. Is the workshop still connected to the ground? | [Collapse tests](../tests/breakshift.rs) |
-| [Orbit Atlas](examples/Orbit-Atlas.md) | Fly past a planet, then brake and survey it. | [Flight tests](../tests/orbit_atlas.rs) |
-| [Borderlines](examples/Borderlines.md) | Cut a road back to the capital. Can the province still supply the army? | [Campaign tests](../tests/borderlines.rs) |
+| [Orbit Atlas](examples/Orbit-Atlas.md) | Orbit a planet, then switch the target to another star. | [Flight tests](../tests/orbit_atlas.rs) |
+| [Borderlines](examples/Borderlines.md) | Send 20% of your reserve, then try 80%. Compare your borders. | [Campaign tests](../tests/borderlines.rs) |
+
+Each project includes optional sound effects. Follow [a shot from the
+magazine counter to the speakers](guides/Audio-Output.md#sound-effects-in-the-games)
+to see how the same mixer works across all four.
 
 ## Application guides
 
