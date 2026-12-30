@@ -10,7 +10,7 @@ contain documented breaking changes.
 - Added interpolated World atlas sprites and a desktop preparation callback
   for a presentation camera, extra geometry and up to two filtered 2D views.
   See [World views](DOCUMENTATION/rendering/World-Views.md).
-- This branch requires the sibling Sim-Engine 0.7.0-dev.1 working source.
+- This branch requires the sibling Sim-Engine 0.7.0 working source.
   Direct Engine users must resolve that same checkout. Handle new World
   sprite extraction, desktop image preparation and callback error variants
   in exhaustive matches.
