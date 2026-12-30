@@ -2,6 +2,11 @@
 
 [Documentation](../README.md) / Internals
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults.
+Start with `cargo run --locked --no-default-features --example two_worlds`.
+Trace why the displayed score first appears on frame three. A check
+limited to the transition frame misses the next World's first update.
+
 The source tree groups files by responsibility. Public Rust paths are defined
 in [lib.rs](../../src/lib.rs), so a physical directory name is not necessarily a
 public module path. For example, input lives under `src/application/` and is
@@ -85,6 +90,35 @@ transition, or extraction call into the matching file. The
 [runtime guide](../guides/Runtime.md) explains the observable rules without requiring
 you to read those internals.
 
+## Trace a change from declaration to output
+
+Use the [headless example](../../examples/two_worlds.rs) for transition work.
+Follow the registration in [app.rs](../../src/application/app.rs), parameter
+validation in [system.rs](../../src/ecs/system.rs) and candidate checks in
+[lifecycle.rs](../../src/application/runtime/lifecycle.rs). A failed candidate
+must leave its predecessor active. Check the cause in the frame report and
+the next update's [transition record](../../tests/transition_feedback.rs).
+
+For a new screen primitive, follow a rectangle all the way to its draw call.
+
+1. Define the public component and validation in [screen](../../src/rendering/screen).
+   Declare the source limit in [render.rs](../../src/rendering/render.rs) and
+   ensure setup registers the component. Check the prelude import from a
+   fresh consumer.
+2. Collect and resolve values in [the runner](../../src/application/runtime/rendering.rs)
+   and [screen extraction](../../src/rendering/extraction/screen.rs).
+   Preserve layer, depth and identity order across images, text and geometry.
+   Test source limits and scene budgets separately, including one excess item.
+3. Follow [the desktop plan](../../src/platform/desktop/draw_plan.rs) through
+   [frame admission](../../src/platform/desktop/images.rs) and
+   [geometry submission](../../src/platform/desktop/geometry.rs). An empty
+   clip still has a source but contributes no drawing commands or extra pass.
+4. In [composition tests](../../src/platform/desktop/composition_tests.rs),
+   compare hidden and visible sources in Prepared, Streaming and Compact
+   modes. Exercise resize and retained-resource rebuild in a
+   [native test](Releasing.md#native-acceptance-is-separate). Verify the order
+   of visible pixels and check the next frame after a rejected presentation.
+
 ## Game code and runtime code
 
 The [image board](../../examples/image_board/game.rs) shares its setup with
@@ -140,6 +174,8 @@ package gates. For focused CPU measurements, use the repository's benchmarks:
 ```bash
 cargo bench --no-default-features --bench headless_runtime
 cargo bench --no-default-features --bench headless_runtime -- --motion-only
+cargo bench --locked --no-default-features --bench headless_runtime -- --input-only
+cargo bench --locked --no-default-features --bench transition_requests
 cargo bench --no-default-features --features text --bench screen_text
 ```
 
@@ -149,9 +185,9 @@ selectors are defined in [the benchmark entry point](../../benches/headless_runt
 | Area | Selectors |
 | --- | --- |
 | Motion | `--motion-only`, `--acceleration-motion-only`, `--digital-motion-only` |
-| Overlap | `--overlap-only`, `--rectangle-overlap-only`, `--mixed-overlap-only` |
+| Overlap | `--overlap-only`, `--rectangle-overlap-only`, `--mixed-overlap-only`, `--fixed-overlap-only` |
 | Structural Commands | `--insert-only`, `--remove-only`, `--enablement-only`, `--exit-only` |
-| Input/UI | `--pointer-only`, `--input-cancellation-only`, `--buttons-only` |
+| Input/UI | `--input-only`, `--pointer-only`, `--input-cancellation-only`, `--buttons-only` |
 | Extraction | `--visual-only`, `--images-only` |
 
 Warmed zero-allocation gates apply only to their named workloads and fixed

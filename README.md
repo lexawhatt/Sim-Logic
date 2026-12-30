@@ -8,6 +8,10 @@ You write ordinary Rust components and functions. Sim;Logic runs them;
 It is useful for simulations, tools and games. It is not a visual editor,
 a physics engine or a second renderer.
 
+- [Run a game](DOCUMENTATION/Getting-Started.md#try-an-existing-application) and switch rooms with Enter.
+- [Write a program without a window](DOCUMENTATION/Getting-Started.md#a-complete-headless-program) and verify one 10 ms tick.
+- [Work on Logic](DOCUMENTATION/Getting-Started.md#use-the-development-branch) with the matching Engine checkout.
+
 ## What is included
 
 - One active World, typed components and resources, sequential Systems, and
@@ -19,10 +23,11 @@ a physics engine or a second renderer.
 - Optional audio output, explicit resource limits and presentation diagnostics.
 
 **Development branch 0.4.0-dev.1** requires the sibling Engine
-`../Sim-Engine` at `0.7.0-dev.1`. Use a single local Engine path for this
+`../Sim-Engine` at `0.7.0`. Use a single local Engine path for this
 checkout and direct dependencies. See [World views](DOCUMENTATION/rendering/World-Views.md)
 and [ordered input and runtime bindings](DOCUMENTATION/guides/Pointer-Input.md#delayed-input-and-aim).
-Run `cargo run --locked --example world_views` to try the new API.
+The [feature table and checkout check](DOCUMENTATION/Getting-Started.md#choose-the-feature-set)
+cover the local build. The registry installation below targets the earlier release.
 
 **Published Sim;Logic 0.3.0** uses registry **Sim;Engine 0.6.0**,
 pinned exactly. This update adds an opt-in

@@ -2,6 +2,10 @@
 
 [Documentation](../README.md) / Guides
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - disable defaults and add `audio`.
+Use `--silent` in the piano example to compare playback control without a
+device. Missing ALSA headers can fail the Linux build even in silent mode.
+
 The `audio` feature opens one output device and attaches one application-owned
 mono PCM source. PCM here means a sequence of amplitude samples, not an encoded
 audio file. Rodio 0.22.2 supplies device output and channel/sample conversion;
@@ -11,7 +15,7 @@ Enable audio independently of the desktop renderer:
 
 ```toml
 [dependencies]
-sim-logic = { version = "0.3.0", default-features = false, features = ["audio"] }
+sim-logic = { path = "../Sim-Logic", default-features = false, features = ["audio"] }
 ```
 
 Keep the default features enabled as well when using the desktop application
@@ -69,7 +73,21 @@ mono into stereo; output channels beyond the first two receive silence.
 The adapter replaces non-finite samples with zero and clamps finite samples
 outside `-1.0..=1.0`. It counts both cases as invalid input samples.
 
-## Buffer selection is not measured latency
+### Follow the playback lifetime
+
+| Application event | Guard owner | Source or observer |
+| --- | --- | --- |
+| Startup | The host opens the device once, before entering its update loop. | Pass the negotiated rate to the source. Keep a clone of the status handle. |
+| Change World | The host keeps `AudioPlayback` alive outside both Worlds. | Use an application-owned bounded control channel for any desired change. |
+| Pause simulation | Keep the guard alive. | Have the host request silence if desired. The source keeps returning samples. |
+| Stream failure | Poll `is_faulted()` from the application thread. | Decide whether to mute, close or reopen outside the audio callback. |
+| Shutdown | Drop the guard. | A surviving observer reports `is_closed()`. |
+
+Try the [device-free tests](../../src/audio/output_tests.rs) with
+`cargo test --locked --no-default-features --features audio --lib audio::`.
+These cover sample handling independently of hardware latency.
+
+## Buffer selection and latency
 
 `AudioOutputConfig::default()` requests 512 sample frames and disables
 fallback. `AudioOutputConfig::new(frames)` accepts 1 through 16,384 frames;

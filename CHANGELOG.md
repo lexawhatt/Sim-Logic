@@ -15,6 +15,34 @@ contain documented breaking changes.
   sprite extraction, desktop image preparation and callback error variants
   in exhaustive matches.
 
+### Runtime changes and migration
+
+- Use `add_fixed_system_for` and the matching scoped registration methods for
+  Systems tied to one World. Missing required Resources now reject a candidate
+  before activation. Use `Option<Res<T>>` for optional data and derive
+  `Resource` for World state. Duplicate bundle components return a typed error.
+- Check frame outcomes, transitions and publication. Use
+  `advance_frame_with_snapshot` for a fresh snapshot and `Res<LastTransition>`
+  for the latest attempt inside a System. Frame reports and consuming builders
+  now warn when discarded. Use `AppConfig::update_render_limits` to preserve
+  unrelated limits.
+- Interrupted frame delivery cancels stale pointer gestures. Input cancellation
+  has reserved space during rebinding. Expired intents cannot consume newer
+  presses. `FrameText` is empty in Startup. A poisoned command queue reports
+  `StageAlreadyFailed` on subsequent submissions.
+- A zero time scale pauses fixed delivery. Fractional nanoseconds carry across
+  frames. Continuing after a failed fixed tick no longer replays old motion.
+- `Transform2d` accumulates translation in f64 (24 bytes instead of 16 on
+  x86-64). Rendering and overlap tests still use f32 coordinates. Tangency is
+  symmetric and idle interpolation no longer marks stationary poses changed.
+- Fully clipped HUD items need no GPU passes. `ContinueUi` excludes a rejected
+  layer before checking the remaining frame budget. Match
+  `DesktopRunError::WorldPass { error, logic_frame }` using named fields.
+  Account for frame provenance on `DesktopSnapshot` and `WorldPassReport`.
+  Include `location` or `..` when matching scoped System diagnostics, including
+  `RunnerBuildError::MissingApplicationResource`. Check exhaustive matches on
+  setup, component, command and transition errors.
+
 ## 0.3.0 - 2026-12-10
 
 Uses published Sim;Engine 0.6.0. Adds opt-in transparent desktop surfaces and

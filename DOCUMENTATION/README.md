@@ -9,8 +9,19 @@ contain documented breaking changes.
 
 ## Start here
 
-[Getting started](Getting-Started.md) walks through a moving ball, from running
-a desktop example to testing the same application without a window.
+Use Rust 1.95 or later. [Choose the features and dependency source](Getting-Started.md#choose-the-feature-set)
+before copying code. The examples on this branch target the local development pair.
+
+- [Run Moving Ball](Getting-Started.md#try-an-existing-application). Move, pause and switch Worlds.
+- [Test the first tick without a window](Getting-Started.md#a-complete-headless-program).
+  Check a displacement of 0.08, then [carry a score across Worlds](Getting-Started.md#move-a-score-between-two-worlds).
+- [Change the library](Getting-Started.md#use-the-development-branch).
+  Check the revision pair and trace [one frame](internals/Code-Layout.md#the-shared-application-runner).
+
+Every tutorial runs from the Sim-Logic repository root unless it creates a
+separate application. Use `python3 scripts/check-docs.py --examples` to verify
+local links and Rust examples. The [release guide](internals/Releasing.md)
+distinguishes compile checks, executed examples and separate desktop tests.
 
 ## Application guides
 
@@ -50,7 +61,7 @@ a desktop example to testing the same application without a window.
 - [Piano roll](examples/Piano-Roll.md): editing, synthesized sound and a 2D/3D piano.
 
 The [example sources](../examples/) also contain smaller applications focused
-on individual features. Their catalog is in [getting started](Getting-Started.md#try-an-existing-application).
+on individual features. Their catalog is in [getting started](Getting-Started.md#example-catalog).
 
 ## Working on the library
 
@@ -74,7 +85,7 @@ are not implemented. The topic guides describe their specific limits:
 pointer buttons have no global routing focus (OS capture is a separate explicit service), audio is not a World-owned voice service,
 and 3D accepts host-built textured meshes but supplies no model-file importer.
 Published Logic `0.3.0` pins registry Engine `0.6.0`. This development branch
-requires the sibling `../Sim-Engine` checkout at `0.7.0-dev.1`.
+requires the sibling `../Sim-Engine` checkout at `0.7.0`.
 The guides distinguish supported paths from remaining test gaps.
 
 Headless use needs neither a window nor a GPU. Desktop examples have been

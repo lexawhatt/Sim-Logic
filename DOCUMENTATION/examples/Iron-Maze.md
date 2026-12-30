@@ -2,6 +2,10 @@
 
 [Documentation](../README.md) / Examples
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - enable `desktop`.
+Use the arrow keys to turn. Moving the pointer alone leaves your aim fixed.
+Fire with Space, then press Enter to check that the HUD resets.
+
 Iron Maze is a small first-person shooter example with an original map and
 artwork drawn in code. Clear six sentries, collect supplies, and reach the
 exit. It combines typed input, fixed simulation, screen drawing, and a real

@@ -2,6 +2,10 @@
 
 [Documentation](../README.md) / Examples
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - enable `desktop`.
+Start on land, then use P to pause and the wheel to zoom. The map should
+move under a fixed HUD. Picking water will not start a campaign.
+
 Frontier is an original offline strategy demo on Sim;Logic, inspired by
 [Territorial.io](https://territorial.io/tutorial). Grow an army, expand across
 an island, and attack neighboring factions without leaving home undefended.

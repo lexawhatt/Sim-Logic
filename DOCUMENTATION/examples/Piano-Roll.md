@@ -2,6 +2,11 @@
 
 [Documentation](../README.md) / Examples
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - enable `desktop,audio`.
+Start with `--silent` if no device is available. Add a note, switch views
+and check that it remains in the score. See the Linux build
+requirements below even for silent playback.
+
 A small, editable synthesizer built with Sim;Logic. Draw notes in a 2D score,
 play them in a loop, or switch to a geometric 3D upright piano. Both views use
 the same score, transport, live keys, and audio source.

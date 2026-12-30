@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Check public local Markdown links and compile/run the two entry-point guides."""
+"""Check public Markdown links and test Rust snippets as external consumers."""
 
 import argparse
 import json
-import os
+import shutil
+import tempfile
 from pathlib import Path
 import re
 import subprocess
@@ -74,28 +75,98 @@ def check_links():
     print(f"Local documentation links: {len(files)} files passed.", flush=True)
 
 
-def check_program(document, desktop):
-    command = ["cargo", "build", "--locked", "--lib", "--no-default-features",
-               "--message-format=json-render-diagnostics"]
-    if desktop:
-        command.extend(["--features", "desktop"])
-    result = subprocess.run(command, cwd=ROOT, text=True, stdout=subprocess.PIPE, check=True)
-    libraries = []
-    for line in result.stdout.splitlines():
-        message = json.loads(line)
-        if message.get("reason") == "compiler-artifact" and message["target"]["name"] == "sim_logic":
-            libraries.extend(Path(name) for name in message["filenames"] if name.endswith(".rlib"))
-    if len(libraries) != 1:
-        raise RuntimeError(f"Expected one sim_logic rlib, found {libraries}")
-    library = libraries[0]
-    # Derive macros inspect Cargo's manifest environment. Use the independent
-    # consumer, whose only dependency is sim-logic, not this crate's own deps.
-    environment = dict(os.environ, CARGO_MANIFEST_DIR=str(ROOT / "tests/consumers/budget_api"))
-    subprocess.run([
-        "rustdoc", "--test", str(ROOT / document), "--edition=2024",
-        "--extern", f"sim_logic={library}", "-L", f"dependency={library.parent}",
-        "-L", f"dependency={library.parent / 'deps'}",
-    ], cwd=ROOT, env=environment, check=True)
+# Keep each consumer as small as the documented setup. A block may opt into
+# another feature set with an HTML comment directly above its opening fence.
+FEATURES = {
+    "README.md": ("desktop",),
+    "DOCUMENTATION/guides/Desktop-Overlay.md": ("desktop",),
+    "DOCUMENTATION/guides/Audio-Output.md": ("audio",),
+    "DOCUMENTATION/rendering/Text.md": ("headless-text",),
+}
+
+
+def rust_blocks():
+    documents = [ROOT / "README.md", *sorted((ROOT / "DOCUMENTATION").rglob("*.md"))]
+    fence = re.compile(r"^[ \t]*```rust([^\n]*)\n(.*?)^[ \t]*```[ \t]*$", re.MULTILINE | re.DOTALL)
+    for document in documents:
+        name = document.relative_to(ROOT).as_posix()
+        source = document.read_text(encoding="utf-8")
+        for match in fence.finditer(source):
+            number = source[:match.start()].count("\n") + 1
+            mode, body = match.groups()
+            if mode not in ("", ",no_run"):
+                raise RuntimeError(f"{name}:{number}: unsupported or skipped Rust test: {mode}")
+            before = source[:match.start()].rstrip().splitlines()[-1:]
+            directive = re.fullmatch(r"<!-- (features|run-with): (.+) -->", before[0] if before else "")
+            features = FEATURES.get(name, ())
+            fixture = None
+            if directive:
+                kind, value = directive.groups()
+                if kind == "features":
+                    features = tuple(value.split(","))
+                else:
+                    fixture = ROOT / value
+                    if not fixture.is_file() or mode != ",no_run":
+                        raise RuntimeError(f"{name}:{number}: invalid run-with fixture")
+            yield features, f"{name}:{number}", mode, body, fixture
+
+
+def check_programs():
+    groups = {}
+    for features, *example in rust_blocks():
+        groups.setdefault(features, []).append(example)
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--no-deps", "--format-version=1"], cwd=ROOT,
+    ))
+    target = metadata["target_directory"]
+    for features, examples in sorted(groups.items()):
+        profile = ",".join(features) or "headless"
+        print(f"Testing {len(examples)} Markdown blocks ({profile})", flush=True)
+        # A real consumer catches accidental imports of transitive crates and
+        # missing derive paths. Seed with the repository lockfile, then let
+        # Cargo record the consumer itself and prune unused dependencies.
+        with tempfile.TemporaryDirectory(prefix="sim-logic-docs-") as directory:
+            project = Path(directory)
+            shutil.copyfile(ROOT / "Cargo.lock", project / "Cargo.lock")
+            manifest = project / "Cargo.toml"
+            manifest.write_text(f"""[package]
+name = "sim-logic-docs"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies.sim-logic]
+path = {json.dumps(str(ROOT))}
+default-features = false
+features = {json.dumps(features)}
+
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+""", encoding="utf-8")
+            bins = project / "src" / "bin"
+            bins.mkdir(parents=True)
+            docs = []
+            programs = {}
+            for index, (location, mode, body, fixture) in enumerate(examples):
+                docs.append(f"## {location}\n\n```rust{mode}\n{body}```\n")
+                if fixture:
+                    program = f"fixture_{index}"
+                    (bins / f"{program}.rs").write_text(body, encoding="utf-8")
+                    programs[program] = [fixture]
+                print(f"  {location} ({'compile' if mode and not fixture else 'run'})")
+            if not features:
+                shutil.copyfile(ROOT / "examples/two_worlds.rs", bins / "two_worlds.rs")
+                programs["two_worlds"] = []
+            (project / "src/lib.rs").write_text('#![doc = include_str!("examples.md")]\n', encoding="utf-8")
+            (project / "src/examples.md").write_text("\n".join(docs), encoding="utf-8")
+            options = ["--manifest-path", manifest, "--target-dir", target]
+            subprocess.run(["cargo", "test", "--doc", *options], cwd=ROOT, check=True)
+            for binary, arguments in programs.items():
+                subprocess.run(["cargo", "run", "--locked", *options, "--bin", binary, "--", *arguments],
+                               cwd=ROOT, check=True)
 
 
 def main():
@@ -104,8 +175,7 @@ def main():
     args = parser.parse_args()
     check_links()
     if args.examples:
-        check_program("DOCUMENTATION/Getting-Started.md", desktop=False)
-        check_program("README.md", desktop=True)
+        check_programs()
 
 
 if __name__ == "__main__":

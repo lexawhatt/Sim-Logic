@@ -2,6 +2,11 @@
 
 [Documentation](../README.md) / Examples
 
+**[Local setup](../Getting-Started.md#use-the-development-branch)** - enable `desktop,text`.
+The first click captures the cursor. Click again to edit a block. Use N
+twice and check that the edit survives the trip. A missing `text` feature
+prevents the example from starting.
+
 Build, dig and walk between a green meadow and a sandy canyon. This is an
 original creative building game, not Minecraft compatibility or a full survival
 game. Terrain streams around the player; edits and the nine-slot hotbar survive
