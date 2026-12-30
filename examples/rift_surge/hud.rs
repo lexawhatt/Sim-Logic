@@ -463,12 +463,11 @@ impl Screen<'_> {
             Label::Health => ("HP    /    DASH".into(), 111., h - 49., cyan()),
             Label::Ammo => (format!("{:02}", g.magazine), w - 23., h - 47., white),
             Label::Magazine => (
-                (if g.reload > 0. {
-                    "RELOADING"
+                if g.reload > 0. {
+                    "RELOADING".into()
                 } else {
-                    "ARC  /  24"
-                })
-                .into(),
+                    format!("ARC  /  {MAGAZINE}")
+                },
                 w - 89.,
                 h - 49.,
                 cyan(),

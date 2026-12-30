@@ -162,6 +162,14 @@ fn real_systems_fire_pause_and_restart_with_a_published_three_d_frame() -> Logic
     assert_eq!(game.phase, Phase::Ready);
     assert_eq!(game.score, 0);
     assert_eq!(game.magazine, MAGAZINE);
+    let capacity = format!("ARC  /  {MAGAZINE}");
+    let frame_after_restart = runner.extracted_frame().ok_or("restart frame")?;
+    assert!(
+        frame_after_restart
+            .resolved_screen_texts()
+            .iter()
+            .any(|s| s.text() == capacity)
+    );
 
     frame(
         &mut runner,

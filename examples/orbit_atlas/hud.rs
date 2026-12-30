@@ -84,33 +84,36 @@ impl Typefaces {
     }
 }
 
-fn instruction(f: &Flight) -> (&'static str, Color) {
+fn instruction(f: &Flight) -> (std::borrow::Cow<'static, str>, Color) {
     let p = f.goal();
     if f.surveyed() {
         if f.fuel >= JUMP_COST {
-            return ("J    Jump to the next system", mint());
+            return ("J    Jump to the next system".into(), mint());
         }
-        return ("Refuel near a charted planet", gold());
+        return ("Refuel near a charted planet".into(), gold());
     }
     if f.fuel < 0.1 {
-        return ("S    Brake for reserve power", gold());
+        return ("S    Brake for reserve power".into(), gold());
     }
     if f.autopilot {
-        return ("Autopilot engaged    /    F to cancel", cyan());
+        return ("Autopilot engaged    /    F to cancel".into(), cyan());
     }
     if f.charted[p.id] {
-        return ("Tab    Choose an uncharted planet", mint());
+        return ("Tab    Choose an uncharted planet".into(), mint());
     }
     if f.scan > 0. {
-        return ("Keep holding Space", cyan());
+        return ("Keep holding Space".into(), cyan());
     }
     if !f.in_range(p) {
-        return ("F    Engage autopilot", cyan());
+        return ("F    Engage autopilot".into(), cyan());
     }
     if f.velocity.length() > SCAN_SPEED {
-        return ("S    Brake below 45 km/s", gold());
+        return (
+            format!("S    Brake to {SCAN_SPEED} km/s or less").into(),
+            gold(),
+        );
     }
-    ("Hold Space to survey", gold())
+    ("Hold Space to survey".into(), gold())
 }
 
 fn update(
@@ -201,7 +204,11 @@ fn update(
                 446.,
                 14.,
                 Left,
-                if f.fuel < 25. { gold() } else { Color::WHITE },
+                if f.fuel < JUMP_COST {
+                    gold()
+                } else {
+                    Color::WHITE
+                },
             )?,
             4 => write(
                 &format!("{:.0} km/s", f.velocity.length()),
@@ -233,7 +240,7 @@ fn update(
                 };
                 write(&title, 928., 442., 19., Right, Color::WHITE)?;
             }
-            7 => write(action, 928., 466., 16., Right, tone)?,
+            7 => write(&action, 928., 466., 16., Right, tone)?,
             8 => {
                 if let Some(tag) = target_tag(&f) {
                     let state = if f.charted[planet.id] {
